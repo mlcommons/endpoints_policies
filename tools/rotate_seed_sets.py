@@ -294,41 +294,6 @@ def audit_v1(entries: list[dict[str, Any]], file_cohort: Cohort) -> list[str]:
     return problems
 
 
-def render_v1(file_cohort: Cohort, entries: list[dict[str, Any]]) -> str:
-    """Serialise the registry.
-
-    Written out rather than round-tripped so the column alignment and the header
-    survive; the schema is small and fixed, and a generated file that a reviewer
-    cannot diff cleanly defeats the point of sending this through a PR.
-    """
-    width = max(len(name) for name in SEED_FIELDS) + 1
-    lines = [
-        "# MLPerf Endpoints published seed sets (Submission Rules §4.6 Seed Rotation).",
-        "#",
-        "# Maintained by .github/workflows/rotate-seed-sets.yml. A set is published every",
-        f"# {REFRESH_EVERY} cohorts and is adoptable for {ADOPTION_WINDOW} "
-        "(its own cohort and the three after).",
-        "#",
-        "# Sets are never removed: §4.6 keeps a submission bound to its set for the full",
-        "# Pareto-update window, and the checker's seed-set-membership row fails any",
-        "# submission whose set is absent here. A retired set simply stops appearing in",
-        "# any current adoption window.",
-        "#",
-        "# Each set carries its own `cohorts:` window. Without it the checker applies the",
-        "# file-level `cohort-id` to every set, which would re-date the older ones.",
-        "cohort:",
-        "  version: 1.0",
-        f"  cohort-id: {file_cohort}        # the newest set's first adoptable cohort",
-        "  seed_sets:                              # a submission selects exactly one, by id",
-    ]
-    for entry in entries:
-        lines.append(f"    - id: {entry['id']}")
-        for name in SEED_FIELDS:
-            lines.append(f"      {(name + ':').ljust(width)} {entry[name]}")
-        lines.append("      cohorts: [" + ", ".join(entry["cohorts"]) + "]")
-    return "\n".join(lines) + "\n"
-
-
 def load(path: Path) -> Registry:
     """Read the cohort-keyed registry and return its ``cohorts`` mapping."""
     try:
@@ -497,7 +462,8 @@ def migrate(path: Path, *, write: bool) -> int:
     problems = audit_v1(entries, file_cohort)
     blocking = [p for p in problems if BACKFILLABLE not in p]
     for line in problems:
-        print(f"  audit: {line}", file=sys.stderr)
+        marker = "error" if line in blocking else "note"
+        print(f"  {marker}: {line}", file=sys.stderr)
     if blocking:
         raise RotationError(f"{path}: {len(blocking)} problem(s) above must be fixed by hand")
 
@@ -521,7 +487,7 @@ def migrate(path: Path, *, write: bool) -> int:
     blocking, warnings = audit(registry)
     if blocking:
         for line in blocking:
-            print(f"  audit: {line}", file=sys.stderr)
+            print(f"  error: {line}", file=sys.stderr)
         raise RotationError(f"{path}: the migrated registry has {len(blocking)} problem(s)")
     for line in warnings:
         print(f"  warning: {line}", file=sys.stderr)
@@ -547,22 +513,16 @@ def rotate(
     write: bool,
     lead_days: int = LEAD_DAYS,
 ) -> int:
-    doc, entries, file_cohort = load_v1(path)
-
-    problems = audit_v1(entries, file_cohort)
-    # Backfilling a missing window is this script's job, not a reason to refuse:
-    # the first run converts a hand-written registry to the explicit form.
-    blocking = [p for p in problems if BACKFILLABLE not in p]
-    for line in problems:
-        print(f"  audit: {line}", file=sys.stderr)
+    cohorts = load(path)
+    blocking, warnings = audit(cohorts)
+    for line in blocking:
+        print(f"  error: {line}", file=sys.stderr)
+    for line in warnings:
+        print(f"  warning: {line}", file=sys.stderr)
     if blocking:
         raise RotationError(f"{path}: {len(blocking)} problem(s) above must be fixed by hand")
 
-    for entry in entries:
-        if entry.get("cohorts") is None:
-            entry["cohorts"] = file_cohort.window()
-
-    newest = max(Cohort.parse(e["cohorts"][0]) for e in entries)
+    newest_id, newest = newest_set(cohorts)
     # Look `lead_days` ahead so a run lands on the Wednesday *before* the cohort it
     # publishes for. cohort_for() already answers "which cohort is open on this day",
     # so asking it about next week needs no second calendar.
@@ -580,7 +540,7 @@ def rotate(
     if not cohort_override:
         print(f"  lead time      {lead_days} day(s)")
     print(f"  target cohort  {target}")
-    print(f"  newest set     {entries[-1]['id']} published for {newest}")
+    print(f"  newest set     {newest_id} published for {newest}")
     print(f"  elapsed        {elapsed} cohort(s) since the last publication")
 
     if elapsed < 0:
@@ -593,18 +553,21 @@ def rotate(
     if elapsed < REFRESH_EVERY:
         print(f"  -> forced: publishing early, {elapsed} cohort(s) after the last set.")
 
-    set_id = next_set_id({e["id"] for e in entries})
-    entry = {"id": set_id, **new_seeds(), "cohorts": target.window()}
-    entries.append(entry)
+    entry = {"id": next_set_id(set(windows(cohorts))), **new_seeds()}
+    window = target.window()
+    cohorts = add_set(cohorts, entry, window)
+    blocking, _ = audit(cohorts)
+    if blocking:
+        for line in blocking:
+            print(f"  error: {line}", file=sys.stderr)
+        raise RotationError(f"{path}: the rotated registry has {len(blocking)} problem(s)")
 
-    # `cohorts` holds strings, so compare as one: `target in e["cohorts"]` with a
-    # Cohort object silently matches nothing.
-    adoptable = [e["id"] for e in entries if str(target) in e["cohorts"]]
-    print(f"  -> publishing set {set_id} for {target}")
-    print(f"     adoption window {entry['cohorts'][0]} … {entry['cohorts'][-1]}")
+    adoptable = [e["id"] for e in cohorts[str(target)]]
+    print(f"  -> publishing set {entry['id']} for {target}")
+    print(f"     adoption window {window[0]} … {window[-1]}")
     print(f"     adoptable in {target}: {', '.join(adoptable)}")
 
-    rendered = render_v1(target, entries)
+    rendered = render(cohorts)
     if write:
         path.write_text(rendered, encoding="utf-8")
         print(f"  wrote {path}")
@@ -650,24 +613,27 @@ def main() -> int:
         action="store_true",
         help="convert a set-first (v1) registry to the cohort-keyed layout, once",
     )
+    mode.add_argument(
+        "--newest",
+        action="store_true",
+        help="print the first cohort of the newest set and exit",
+    )
     args = parser.parse_args()
 
     try:
         if args.migrate:
             return migrate(args.path, write=not args.dry_run)
         if args.check:
-            _, entries, file_cohort = load_v1(args.path)
-            problems = audit_v1(entries, file_cohort)
-            # The missing-window finding is what the next rotation backfills, so it
-            # is reported but not failed: failing it would block the very first run
-            # against a hand-written registry.
-            blocking = [p for p in problems if BACKFILLABLE not in p]
-            for line in problems:
-                marker = "error" if line in blocking else "note "
-                print(f"  {marker}: {line}", file=sys.stderr)
-            print(f"{args.path}: {len(blocking)} blocking, "
-                  f"{len(problems) - len(blocking)} to be backfilled")
+            blocking, warnings = audit(load(args.path))
+            for line in blocking:
+                print(f"  error: {line}", file=sys.stderr)
+            for line in warnings:
+                print(f"  warning: {line}", file=sys.stderr)
+            print(f"{args.path}: {len(blocking)} blocking, {len(warnings)} warning(s)")
             return 1 if blocking else 0
+        if args.newest:
+            print(newest_set(load(args.path))[1])
+            return 0
         changed = rotate(
             args.path,
             args.today,
