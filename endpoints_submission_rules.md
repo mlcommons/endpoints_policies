@@ -223,8 +223,8 @@ new submission is additionally assigned a designated reviewer. Subsequent update
 
 An assigned review must be completed before the close of the peer review window (end of Week 3; see
 [§6.3](#63-peer-review-weeks-13)). Assigned reviews are the one exception to
-[§2.3](#23-reviewer-obligations): members carry no minimum review quota, but an assignment once
-received must be completed.
+[§2.3](#23-reviewer-obligations): members carry no minimum review quota, but an assignment, once
+accepted, must be completed.
 
 #### Reviewer Assignment
 
@@ -241,12 +241,22 @@ received must be completed.
   determine the reviewer lacks the resources or experience to review the particular submission.
 - Review chairs may request a member to review more than one submission, depending on the member's availability.
 
+#### Accepting or Declining an Assignment
+
+- The assigned member accepts or declines the assignment within **1 business day** of being
+  notified.
+- If the member declines, or does not reply in time, the review is automatically reassigned to
+  another member selected from the pool, and the review chairs are notified.
+- Declines and missed replies are recorded.
+- A member with a conflict of interest recuses under [§2.4](#24-conflict-of-interest) instead of
+  declining.
+
 #### Failure to Complete an Assigned Review
 
-An organization that does not complete an assigned review by the close of the peer review window is
-removed from the review committee. It becomes eligible for committee membership again once it has a
-newly finalized MLPerf Endpoints result — a published result no longer carrying the "peer review
-pending" tag, per the participation definition in [§2.1](#21-structure).
+An organization that does not complete an assigned review it accepted by the close of the peer
+review window is removed from the review committee. It becomes eligible for committee membership
+again once it has a newly finalized MLPerf Endpoints result — a published result no longer
+carrying the "peer review pending" tag, per the participation definition in [§2.1](#21-structure).
 
 #### Scope of Review
 
