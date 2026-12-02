@@ -368,7 +368,10 @@ def windows(cohorts: Registry) -> dict[str, list[str]]:
 
 
 def newest_set(cohorts: Registry) -> tuple[str, Cohort]:
-    """The set whose first cohort is latest, and that cohort."""
+    """The set whose first cohort is latest, and that cohort.
+
+    Assumes an audited registry: it raises ``RotationError`` on a malformed cohort key.
+    """
     best: tuple[str, Cohort] | None = None
     for set_id, keys in windows(cohorts).items():
         first = Cohort.parse(keys[0])
@@ -395,7 +398,6 @@ def audit(cohorts: Registry) -> tuple[list[str], list[str]]:
             cohort = Cohort.parse(str(key))
         except RotationError:
             blocking.append(f"{key!r} is not a cohort id of the form YYYY-MM-C0/C1")
-            cohort = None
         else:
             parsed[key] = cohort
             if previous is not None and cohort <= previous:
@@ -438,17 +440,16 @@ def audit(cohorts: Registry) -> tuple[list[str], list[str]]:
             )
     if parsed:
         last = max(parsed.values())
-        cohort = min(parsed.values())
-        while cohort <= last:
-            if not cohorts.get(str(cohort)):
-                warnings.append(f"cohort {cohort} has no seed sets")
-            cohort = cohort.next()
+        gap = min(parsed.values())
+        while gap <= last:
+            if not cohorts.get(str(gap)):
+                warnings.append(f"cohort {gap} has no seed sets")
+            gap = gap.next()
     return blocking, warnings
 
 
 def add_set(cohorts: Registry, entry: dict[str, Any], window: list[str]) -> Registry:
-    """A new, chronologically ordered registry with *entry* added under each cohort in
-    *window*, creating cohorts as needed."""
+    """A new, chronologically ordered registry with *entry* added under each *window* cohort."""
     merged: Registry = {key: [dict(e) for e in entries] for key, entries in cohorts.items()}
     for key in window:
         merged.setdefault(key, []).append(dict(entry))
@@ -477,6 +478,64 @@ def render(cohorts: Registry) -> str:
                 lines.append(f"      {(name + ':').ljust(width)} {entry[name]}")
         cohort = cohort.next()
     return "\n".join(lines) + "\n"
+
+
+def migrate(path: Path, *, write: bool) -> int:
+    """One-off conversion of a set-first (v1) registry to the cohort-keyed layout.
+
+    Proves no published fact changed: each set's (id, seeds, window) must come out of the
+    conversion exactly as it went in.
+    """
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        raw = None  # load_v1 below reports the read or parse failure properly
+    if isinstance(raw, dict) and "cohorts" in raw:
+        raise RotationError(f"{path} is already a cohort-keyed registry; nothing to migrate")
+
+    _, entries, file_cohort = load_v1(path)
+    problems = audit_v1(entries, file_cohort)
+    blocking = [p for p in problems if BACKFILLABLE not in p]
+    for line in problems:
+        print(f"  audit: {line}", file=sys.stderr)
+    if blocking:
+        raise RotationError(f"{path}: {len(blocking)} problem(s) above must be fixed by hand")
+
+    before = set()
+    registry: Registry = {}
+    for entry in entries:
+        window = entry.get("cohorts") or file_cohort.window()
+        seeds = {name: entry[name] for name in SEED_FIELDS}
+        registry = add_set(registry, {"id": entry["id"], **seeds}, window)
+        before.add((entry["id"], tuple(seeds.values()), tuple(window)))
+
+    after = set()
+    for set_id, keys in windows(registry).items():
+        first = next(e for e in registry[keys[0]] if e["id"] == set_id)
+        after.add((set_id, tuple(first[name] for name in SEED_FIELDS), tuple(keys)))
+    if before != after:
+        raise RotationError(
+            f"migration changed published facts: {sorted(before ^ after)}"
+        )
+
+    blocking, warnings = audit(registry)
+    if blocking:
+        for line in blocking:
+            print(f"  audit: {line}", file=sys.stderr)
+        raise RotationError(f"{path}: the migrated registry has {len(blocking)} problem(s)")
+    for line in warnings:
+        print(f"  warning: {line}", file=sys.stderr)
+
+    for key, listed in registry.items():
+        print(f"  {key}  {', '.join(e['id'] for e in listed)}")
+    rendered = render(registry)
+    if write:
+        path.write_text(rendered, encoding="utf-8")
+        print(f"  wrote {path}")
+    else:
+        print("  --dry-run: not writing. Rendered file follows.\n")
+        print(rendered)
+    return 0
 
 
 def rotate(
@@ -580,14 +639,22 @@ def main() -> int:
         help="publish even when fewer than two cohorts have passed",
     )
     parser.add_argument("--dry-run", action="store_true", help="render to stdout, write nothing")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--check",
         action="store_true",
         help="audit the registry and exit non-zero on a problem; rotate nothing",
     )
+    mode.add_argument(
+        "--migrate",
+        action="store_true",
+        help="convert a set-first (v1) registry to the cohort-keyed layout, once",
+    )
     args = parser.parse_args()
 
     try:
+        if args.migrate:
+            return migrate(args.path, write=not args.dry_run)
         if args.check:
             _, entries, file_cohort = load_v1(args.path)
             problems = audit_v1(entries, file_cohort)
