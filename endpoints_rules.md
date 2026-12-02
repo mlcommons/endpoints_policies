@@ -840,8 +840,8 @@ drafter — no list entry and no native head of an approved checkpoint
 at all.
 
 **Model equivalence for drafters.** No drafter-specific equivalence standard applies. When using
-speculative-decoding in a submission, the drafter must comply with all model equivalence rules specified in this section. 
-In addition:
+speculative-decoding in a submission, the drafter must comply with all model equivalence rules
+specified in this section. In addition:
 
 - The **submission** must meet the accuracy quality target ([§2.9.8](#298-accuracy-gate)) with its
   speculative-decoding configuration in force. Because exact verification preserves the target's
