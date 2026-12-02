@@ -34,7 +34,8 @@ One caveat for the working group, since this script has to pick a reading. §4.6
 **adopt** it". Publishing ahead of time is only coherent under the second reading —
 under the first, a set published a week early would claim a cohort that has not
 started. This script follows the second, which is also what the checker already
-implements: ``submission_checker/seed_sets.py`` derives the window as that cohort
+implements: ``submission_checker/seed_sets.py`` reads each set's cohorts from the
+cohorts that list it, and this script writes that window as the set's first cohort
 plus the next three. Only ``main``'s prose lags; no behaviour here depends on the
 wording being fixed.
 """
@@ -46,6 +47,7 @@ import re
 import secrets
 import sys
 import traceback
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -382,6 +384,13 @@ def audit(cohorts: Registry) -> tuple[list[str], list[str]]:
             where = f"cohort {key}: seed_sets[{index}]"
             problems = _entry_problems(where, entry)
             blocking.extend(problems)
+            if isinstance(entry, dict):
+                extra = sorted(str(k) for k in entry if k != "id" and k not in SEED_FIELDS)
+                if extra:
+                    blocking.append(
+                        f"{where}: unexpected key(s) {', '.join(extra)}; a set is its id "
+                        f"and {', '.join(SEED_FIELDS)} only"
+                    )
             if problems or not isinstance(entry, dict):
                 continue
             set_id = entry["id"]
@@ -445,6 +454,21 @@ def render(cohorts: Registry) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _report(blocking: list[str], warnings: list[str], notes: Sequence[str] = ()) -> None:
+    """Print findings to stderr in the ``--check`` marker style."""
+    for line in blocking:
+        print(f"  error: {line}", file=sys.stderr)
+    for line in warnings:
+        print(f"  warning: {line}", file=sys.stderr)
+    for line in notes:
+        print(f"  note: {line}", file=sys.stderr)
+
+
+def _parse_rendered(rendered: str) -> Registry:
+    """The ``cohorts`` mapping as a reader of the written file will see it."""
+    return yaml.safe_load(rendered)["cohorts"]
+
+
 def migrate(path: Path, *, write: bool) -> int:
     """One-off conversion of a set-first (v1) registry to the cohort-keyed layout.
 
@@ -461,9 +485,7 @@ def migrate(path: Path, *, write: bool) -> int:
     _, entries, file_cohort = load_v1(path)
     problems = audit_v1(entries, file_cohort)
     blocking = [p for p in problems if BACKFILLABLE not in p]
-    for line in problems:
-        marker = "error" if line in blocking else "note"
-        print(f"  {marker}: {line}", file=sys.stderr)
+    _report(blocking, [], [p for p in problems if p not in blocking])
     if blocking:
         raise RotationError(f"{path}: {len(blocking)} problem(s) above must be fixed by hand")
 
@@ -475,26 +497,25 @@ def migrate(path: Path, *, write: bool) -> int:
         registry = add_set(registry, {"id": entry["id"], **seeds}, window)
         before.add((entry["id"], tuple(seeds.values()), tuple(window)))
 
+    # Check what will be written, not the in-memory registry: a fault in render()
+    # would otherwise go unnoticed.
+    rendered = render(registry)
+    written = _parse_rendered(rendered)
     after = set()
-    for set_id, keys in windows(registry).items():
-        first = next(e for e in registry[keys[0]] if e["id"] == set_id)
+    for set_id, keys in windows(written).items():
+        first = next(e for e in written[keys[0]] if e["id"] == set_id)
         after.add((set_id, tuple(first[name] for name in SEED_FIELDS), tuple(keys)))
     if before != after:
         raise RotationError(
             f"migration changed published facts: {sorted(before ^ after)}"
         )
-
-    blocking, warnings = audit(registry)
+    blocking, warnings = audit(written)
+    _report(blocking, warnings)
     if blocking:
-        for line in blocking:
-            print(f"  error: {line}", file=sys.stderr)
         raise RotationError(f"{path}: the migrated registry has {len(blocking)} problem(s)")
-    for line in warnings:
-        print(f"  warning: {line}", file=sys.stderr)
 
     for key, listed in registry.items():
         print(f"  {key}  {', '.join(e['id'] for e in listed)}")
-    rendered = render(registry)
     if write:
         path.write_text(rendered, encoding="utf-8")
         print(f"  wrote {path}")
@@ -515,10 +536,7 @@ def rotate(
 ) -> int:
     cohorts = load(path)
     blocking, warnings = audit(cohorts)
-    for line in blocking:
-        print(f"  error: {line}", file=sys.stderr)
-    for line in warnings:
-        print(f"  warning: {line}", file=sys.stderr)
+    _report(blocking, warnings)
     if blocking:
         raise RotationError(f"{path}: {len(blocking)} problem(s) above must be fixed by hand")
 
@@ -556,10 +574,11 @@ def rotate(
     entry = {"id": next_set_id(set(windows(cohorts))), **new_seeds()}
     window = target.window()
     cohorts = add_set(cohorts, entry, window)
-    blocking, _ = audit(cohorts)
+    # Audit the text that will be written, not the in-memory registry.
+    rendered = render(cohorts)
+    blocking, warnings = audit(_parse_rendered(rendered))
+    _report(blocking, warnings)
     if blocking:
-        for line in blocking:
-            print(f"  error: {line}", file=sys.stderr)
         raise RotationError(f"{path}: the rotated registry has {len(blocking)} problem(s)")
 
     adoptable = [e["id"] for e in cohorts[str(target)]]
@@ -567,7 +586,6 @@ def rotate(
     print(f"     adoption window {window[0]} … {window[-1]}")
     print(f"     adoptable in {target}: {', '.join(adoptable)}")
 
-    rendered = render(cohorts)
     if write:
         path.write_text(rendered, encoding="utf-8")
         print(f"  wrote {path}")
@@ -625,10 +643,7 @@ def main() -> int:
             return migrate(args.path, write=not args.dry_run)
         if args.check:
             blocking, warnings = audit(load(args.path))
-            for line in blocking:
-                print(f"  error: {line}", file=sys.stderr)
-            for line in warnings:
-                print(f"  warning: {line}", file=sys.stderr)
+            _report(blocking, warnings)
             print(f"{args.path}: {len(blocking)} blocking, {len(warnings)} warning(s)")
             return 1 if blocking else 0
         if args.newest:

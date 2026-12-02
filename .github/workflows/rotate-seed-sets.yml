@@ -192,6 +192,12 @@ jobs:
           echo "published=$([ "$RC" = 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           exit 0
 
+      - name: Check the rotated registry
+        # The PR checklist says every copy of the new set is identical; this makes
+        # that true of the file the PR carries.
+        if: steps.rotate.outputs.published == 'true'
+        run: python tools/rotate_seed_sets.py --path seedset.yaml --check
+
       - name: Open a draft PR
         if: steps.rotate.outputs.published == 'true' && inputs.dry_run != true
         env:
