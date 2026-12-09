@@ -662,6 +662,9 @@ in:
   allows submitters to reference new results in time-sensitive contexts — such as keynote
   presentations, product launches, and press briefings — without waiting for the full review cycle.
 - The review committee is informed of the opt-in at the start of the review cycle.
+- **An Open submission that uses a model not yet publicly available may not opt in.** See
+  [MLPerf Endpoints Rules §2.4.2](endpoints_rules.md#242-model-and-disclosure), a provision
+  proposed for working group discussion.
 - **Peer review begins at provisional publication**, not when automated compliance passes. Reviewers
   and the public see the result at the same time. In this case, the review eligibility date is now
   defined as the date of provisional publication.
@@ -1016,6 +1019,11 @@ For submissions that have not opted in to provisional publication (see
 > submitters without that standing may bring a concern to a committee member
 > ([§6.6](#66-late-objections-post-week-6)).
 >
+> A model that is not publicly available, used by an Open submission under the pre-release
+> provision proposed in [MLPerf Endpoints Rules §2.4.2](endpoints_rules.md#242-model-and-disclosure),
+> is **not** placed in the review repository. It is made available to review committee members by
+> the submitter, by the means that provision describes.
+>
 > We expect all submitters to act in good faith and respect the confidentiality and results embargo
 > of the peer review process. Submitters who make dummy, deliberately faulty, or unserious submissions
 > to gain access to the results review repository — or who otherwise attempt to subvert or abuse the
@@ -1194,9 +1202,17 @@ benchmarking or automated performance testing does not qualify for Available sta
 confirm at submission time that no provision of their ToS, acceptable use policy, or rate-limiting
 policies would prevent a member from conducting a good-faith reproducibility test.
 
-**RDI division.** RDI division submissions carry RDI publication status and cannot qualify as
-Available or Preview. If the system subsequently becomes commercially available, the submitter must
-create a new Standardized or Serviced submission.
+**Open division.** An Open division submission is classified Available, Preview, or RDI under the
+same tests as a submission in any other division; the division does not determine the status. The
+model is held to §7.2.4 like any other component, so an Open model that is not available through
+commercially accessible channels (for example a retrained model kept private) cannot make the
+submission Available. Whether a model that is not yet public at submission may nonetheless be used,
+and what status results, is proposed for working group discussion in
+[MLPerf Endpoints Rules §2.4.2](endpoints_rules.md#242-model-and-disclosure).
+
+A submission that carries RDI status cannot qualify as Available or Preview by later change; if the
+system subsequently becomes commercially available, the submitter must create a new submission,
+subject to the cooling-off period of §7.4.
 
 ### 7.3 Preview
 
@@ -1370,13 +1386,21 @@ Each results publication includes:
 - Result ID, as defined in [MLPerf Endpoints Rules §8.5](endpoints_rules.md#85-result-id). The ID
   of a result still carrying the "peer review pending" tag ends in `.p`.
 - Submitter organization and system description.
-- Benchmark model.
-- Division (`Standardized` / `Serviced` / `RDI`).
+- Benchmark model. For an Open result, the served model as declared in `open_model`.
+- For an Open result, the **accuracy obtained** at each required point, labelled as
+  submitter-reported.
+- Division (`Standardized` / `Serviced` / `Open`).
+- Task ([MLPerf Endpoints Rules §3.1.1](endpoints_rules.md#311-tasks)).
 - Publication status (`Available` / `Preview` / `RDI`).
 - Pareto curve in step-function representation.
 - Key metrics at each submitted concurrency level: **System Tokens/Second** (`system_tps`),
   **TPS/User** (`tps_per_user`), **TTFT P90** (`ttft_p90_ms`).
 - "Peer review pending" tag where applicable.
+
+**Separate tables.** Results are published in separate tables by division: Standardized and Serviced
+results per benchmark, **Open results per task**. An Open result is never shown on a Standardized or
+Serviced table or chart, because its model, and therefore its accuracy, is free by design
+([MLPerf Endpoints Rules §2.4.3](endpoints_rules.md#243-result-naming-and-publication)).
 
 ---
 
@@ -1749,10 +1773,12 @@ relevant NDAs. The submitter will make any necessary redactions due to NDAs and 
 finalized report to the review committee within seven days. The auditor will confirm the accuracy of
 the forwarded report.
 
-Submissions that fail the audit at a material level will be moved to the RDI division or removed, by
-review committee decision. If a submission failed an audit that was delayed past publication, then
-any published material concerning the invalidated result is subject to the MLCommons rules for
-Violation Determination, Remedies and Penalties for remedial action.
+Submissions that fail the audit at a material level will be moved to the Open division or removed,
+by review committee decision. Because Open is Client on Prem only in v1.0
+([MLPerf Endpoints Rules §2.4](endpoints_rules.md#24-open-division)), a Client over Network
+submission cannot be moved and is removed. If a submission failed an audit that was delayed past
+publication, then any published material concerning the invalidated result is subject to the
+MLCommons rules for Violation Determination, Remedies and Penalties for remedial action.
 
 MLCommons shall retain a library of past audit reports and send copies to MLCommons members,
 auditors, and potential auditors by request. Audit reports will not be further distributed without

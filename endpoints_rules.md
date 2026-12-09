@@ -15,7 +15,7 @@
    - [2.1 Client Deployment Scenarios](#21-client-deployment-scenarios)
    - [2.2 Standardized Division](#22-standardized-division)
    - [2.3 Serviced Division](#23-serviced-division)
-   - [2.4 RDI Division](#24-rdi-research-development-and-internal-division)
+   - [2.4 Open Division](#24-open-division)
    - [2.5 Division Summary](#25-division-summary)
    - [2.6 Reproducibility Requirements](#26-reproducibility-requirements)
    - [2.7 Transparency Requirements](#27-transparency-requirements)
@@ -23,6 +23,7 @@
    - [2.9 Model Equivalence Rules (Standardized Division)](#29-model-equivalence-rules-standardized-division)
 3. [Benchmarks and Models](#3-benchmarks-and-models)
    - [3.1 Benchmark Definition](#31-benchmark-definition)
+     - [3.1.1 Tasks](#311-tasks)
    - [3.2 Supported Models](#32-supported-models)
    - [3.3 Weight Transformations](#33-weight-transformations)
 4. [Metrics](#4-metrics)
@@ -103,17 +104,20 @@ The benchmark is designed to be:
 ## 2. Divisions and Deployment Scenarios
 
 MLPerf Endpoints replaces the traditional Closed/Open division structure from MLPerf Inference with
-three divisions tailored to endpoint benchmarking: **Standardized**, **Serviced**, and **RDI**. All
+three divisions tailored to endpoint benchmarking: **Standardized**, **Serviced**, and **Open**. All
 divisions use the same pareto collection methodology ([§5](#5-pareto-collection-methodology)) and
 run requirements ([§6](#6-run-requirements-per-measurement-point)). A submission must declare
 exactly one division.
 
 For readers familiar with MLPerf Inference's Closed/Open structure: **Standardized** plays the role
 of *Closed* (strict equivalence, full disclosure); **Serviced** is a new division for commercial
-endpoint services with no direct MLPerf Inference analog; **RDI** (Research / Development /
-Internal) plays the role of *Open*. The Available/Preview/RDI **publication status** dimension is
-*orthogonal* to the division; see [Submission Rules §7](endpoints_submission_rules.md#7-publication)
-for which (division, status) combinations are valid.
+endpoint services with no direct MLPerf Inference analog; **Open** keeps its MLPerf Inference
+meaning — the system under test is free, the workload is not
+([§2.4](#24-open-division)). The Available/Preview/RDI **publication status** dimension is
+*orthogonal* to the division — an Open submission may carry any of the three statuses, as in MLPerf
+Inference; see [Submission Rules §7](endpoints_submission_rules.md#7-publication) for which
+(division, status) combinations are valid. "RDI" (Research, Development, or Internal) names a
+publication status only; it is not a division.
 
 ### 2.1 Client Deployment Scenarios
 
@@ -358,50 +362,160 @@ Serviced result of 3,200 tokens/s at concurrency 32."*
 
 ---
 
-### 2.4 RDI (Research, Development, and Internal) Division
+### 2.4 Open Division
 
-The RDI division provides a category for experimental, pre-release, or internal systems that do not
-meet Standardized or Serviced requirements. It replaces the traditional "Open" division.
+> [!CAUTION]
+> **`[TENTATIVE — Subject to change after 2026-10-12]`** The Open division is new in this draft. It
+> brings MLPerf Endpoints to parity with the
+> [Open division of MLPerf Inference](https://github.com/mlcommons/inference_policies/blob/master/inference_rules.adoc#relaxed-constraints-for-the-open-division),
+> adapted to a pareto-curve benchmark. It replaces the draft "RDI division"; **RDI** now names a
+> publication status only ([Submission Rules §7.4](endpoints_submission_rules.md#74-rdi-research-development-or-internal)).
 
-**Transparency:** Blackbox — no audit or compliance tests required. Internal implementation details
-need not be disclosed.
+The Open division allows a submission to depart from the reference model and from the
+model-equivalence rules, while following the **methodology** that produces and measures the result.
+The organizing principle is:
 
-**Available Scenarios:** Client on Prem (CoP) or Client over Network (CoN). Server may be
-self-hosted, hybrid, or cloud-hosted. CoP and CoN are not reported as separate sub-divisions.
+> **Open frees the system under test, not the workload.**
 
-#### 2.4.1 Rules
+What the endpoint does with a request — which model serves it, how it is quantized or sparsified,
+whether and how it speculates — is the submitter's to choose. What the client sends, how load is
+applied, what is counted, and how the pareto is collected is the same as in every other division.
 
-- Must use the standard MLPerf Endpoints performance and accuracy datasets.
-- Must report the same metrics as Standardized and Serviced divisions (System TPS, TPS/User, TTFT
-  P50/P90) using the same measurement methodology.
-- Must use the same base reference model. RDI submissions may augment the model by pruning,
-  sparsification, quantizing, fine-tuning, modification of speculative decoding heads, and
-  alternative attention mechanisms.
-- No audit or compliance tests required. No code visibility requirement.
-- Submitters must report achieved accuracy on the accuracy dataset.
+**Transparency:** Blackbox — no audit or compliance tests are required, and no source code is
+required. Disclosure is limited to [§2.4.2](#242-model-and-disclosure) and the software disclosure
+of [§8.4](#84-software-disclosure).
 
-For RDI publication status and the cooling-off period for RDI hardware transitioning to Available or
-Preview, see
-[Submission Rules §7.4](endpoints_submission_rules.md#74-rdi-research-development-or-internal).
+**Available Scenarios:** Client on Prem (**CoP**) only in v1.0. Client over Network (CoN) Open
+submissions are deferred to a later version. CoP and CoN are therefore not reported as separate
+Open sub-divisions.
 
-#### 2.4.2 Result Naming
+#### 2.4.1 Tasks, Datasets, and Methodology
 
-Results must use the qualified name "MLPerf Endpoints RDI." Example: *"MLPerf Endpoints RDI result
-of 8,000 tokens/s at concurrency 128."*
+- **An Open submission is for exactly one [Task](#311-tasks).** It must perform that task and run on
+  that task's dataset, which is the same dataset the Standardized benchmarks for the task use
+  ([§3.1.1](#311-tasks)). A model that does not perform the task, or a dataset other than the
+  task's, is not an Open submission.
+- **All samples are used.** The performance run draws on the task's performance dataset and the
+  accuracy runs process one complete copy of the task's accuracy dataset, exactly as in the
+  Standardized division ([§6.5](#65-dataset-considerations)).
+- **The methodology is unchanged.** Open submissions MUST follow [§4](#4-metrics) (metrics, and
+  token counting under [§2.8](#28-tokenizer-rules)), [§5](#5-pareto-collection-methodology)
+  (regions, points, the Offline point, the point cap) and
+  [§6](#6-run-requirements-per-measurement-point) (load pattern, duration, warmup, query counts),
+  and MUST use the reference client unmodified, configured only through its YAML.
+- **The request side is fixed.** The workload the client generates — dataset, per-query salt,
+  sampling parameters, maximum output tokens, stop sequences, and the request format — is set by the
+  task's reference configuration and MUST NOT be modified. Output length is directly rewarded by a
+  tokens-per-second metric, so it cannot be a free parameter even where the model is.
+- **No scenario or latency constraints.** Open submissions are not held to a latency target;
+  instead each point reports the latency it achieved (`ttft_p90_ms`, `tps_per_user`), which the
+  pareto does by construction.
+
+The table below states, section by section, what Open relaxes and what it does not.
+
+| Provision | Open division |
+|---|---|
+| [§2.9](#29-model-equivalence-rules-standardized-division) Model equivalence (weights, pre- and post-processing, sparsity, accuracy gate) | **Does not apply.** |
+| [§2.9.4](#294-speculative-decoding) Approved-drafter list, exact verification, drafter lead time | **Does not apply.** Any drafter, or none; any verification procedure. |
+| [§3.3](#33-weight-transformations) Weight transformations | **Does not apply.** Any quantization, pruning, sparsification, fine-tuning, or retraining. |
+| [§2.9.5](#295-kv-cache-rules) Response caching that bypasses the forward pass | **Still prohibited.** Every request must execute the forward pass. |
+| [§2.9.5.1](#2951-salting-mechanism) Per-query salt | **Still applies.** It is applied by the reference client, not the submitter. |
+| [§2.8](#28-tokenizer-rules) Token counting | **Still applies**, with the reference tokenizer fixed per task ([OPEN-TOK](#open-tok-reference-tokenizer-for-open-submissions)). |
+| [§4](#4-metrics), [§5](#5-pareto-collection-methodology), [§6](#6-run-requirements-per-measurement-point) | **Still apply.** |
+| [§4.5](#45-performance-normalization) Power normalization | **Still applies, and is mandatory**: `system_power.json` and per-point normalization, as in Standardized. |
+| [§4.3](#43-accuracy-metric) Accuracy *measurement* | **Still applies**: the same accuracy runs at the same points. |
+| [§4.3](#43-accuracy-metric) Accuracy *gate* (bands, thresholds) | **Does not apply.** Accuracy is reported, not gated. |
+
+#### 2.4.2 Model and Disclosure
+
+- **The model may be of any origin.** It may be trained on any data, quantized, pruned, sparsified,
+  fine-tuned, retrained, or replaced outright by a different architecture, and it need not appear in
+  the supported-model list ([§3.2](#32-supported-models)). A speculative-decoding drafter may be
+  modified or swapped, or omitted.
+- **No training on the evaluation data.** The model MUST NOT have been trained on the task's
+  accuracy dataset or performance dataset. The submitter attests to this in the submission
+  ([§8.3](#83-measurement-point-yaml), `open_model`). How this is verified is an open item
+  ([OPEN-ACC](#open-acc-accuracy-without-a-hidden-test-set)).
+- **Report the accuracy obtained.** Accuracy is measured with the task's accuracy methodology at the
+  points [§5.3](#53-minimum-submission-requirements) requires, and reported alongside the result.
+  There is **no accuracy threshold**: a low accuracy does not invalidate an Open result, but it is
+  published with it. For agentic tasks the inline score of every performance point is reported
+  likewise ([§4.3](#43-accuracy-metric)).
+- **Disclose the model.** The submission declares the model identifier, its origin, how it differs
+  from the task's reference models, and any drafter used (`open_model`,
+  [§8.3](#83-measurement-point-yaml)). Source code need not be provided.
+- **Pre-release models.** An Open submission MAY use a model checkpoint that is not publicly
+  available at the time of submission, provided it is publicly available at the time of **final
+  publication** — the public release of the finalized result
+  ([Submission Rules §6.2](endpoints_submission_rules.md#62-publication-modes)). A submission that
+  uses a non-public model:
+  - MUST NOT use provisional publication
+    ([Submission Rules §6.2.3](endpoints_submission_rules.md#623-provisional-publication));
+  - MUST make the model available to **every member of the review committee**, so that the
+    committee can complete validation, verification, and reproducibility. The model MUST NOT be
+    uploaded to the shared review repository
+    ([Submission Rules §6.10](endpoints_submission_rules.md#610-visibility-of-results-during-review)),
+    and is not visible to submitters who are not committee members. The submitter may require
+    committee members to accept a non-disclosure agreement and may distribute the model by a secure
+    channel of its choosing;
+  - MUST release a model that **matches the one reviewed, bit for bit**: every tensor — name, dtype,
+    shape, and raw bytes — is identical, and the configuration, tokenizer, and chat-template files
+    are byte-identical. Shard layout and file format are not part of the identity. The submitter
+    declares a digest of the checkpoint at submission (`open_model.checkpoint_digest`,
+    [§8.3](#83-measurement-point-yaml)), and the review chair confirms the public release against it
+    before the result is published.
+
+  A result is not published until its model is public. Publication is held until then for at most
+  **60 days after the completion of review** (the bound that applies to an embargo,
+  [Submission Rules §6.2.2](endpoints_submission_rules.md#622-confidential-review-with-embargoed-publication));
+  if the model is still not public, the result is withdrawn
+  ([Submission Rules §6.11](endpoints_submission_rules.md#611-withdrawing-results)).
+
+  > [!NOTE]
+  > **[WG Open Item]** — This provision is proposed for working group discussion and is not yet
+  > policy. The status of such a submission, and the other questions it leaves open, are collected
+  > in [OPEN-PRERELEASE](#open-prerelease-pre-release-models-in-open-submissions).
+- **Power normalization is required.** The rules of [§4.5](#45-performance-normalization) apply to
+  Open exactly as to Standardized: a `system_power.json` for each system
+  ([Appendix E](#appendix-e-system_powerjson-field-reference)), and a normalized
+  `system_tps_per_kw` at every point, with the per-point denominator of
+  [§4.5.3](#453-normalized-metric). The model does not change this: normalization is a property of
+  the system, not the workload.
+- **Publication status is independent of the division.** An Open submission is classified
+  Available, Preview, or RDI under the usual tests
+  ([Submission Rules §7](endpoints_submission_rules.md#7-publication)). A model that is not
+  available through commercially accessible channels cannot make the submission Available
+  ([Submission Rules §7.2.4](endpoints_submission_rules.md#724-available-models)); see also the
+  pre-release provision above.
+
+#### 2.4.3 Result Naming and Publication
+
+Results must use the qualified name "MLPerf Endpoints Open." Example: *"MLPerf Endpoints Open
+result of 8,000 tokens/s at concurrency 128 on the Reasoning task."*
+
+Open results are published in a **separate results table per task**, never on the same chart as
+Standardized or Serviced results. They are not comparable to those divisions: the model, and
+therefore the accuracy, differs by design. See
+[\[RDI-COMP\]](#rdi-comp-comparability-across-divisions-and-publication-status-categories).
 
 ---
 
 ### 2.5 Division Summary
 
-| Property | Standardized | Serviced | RDI |
+| Property | Standardized | Serviced | Open |
 |---|---|---|---|
 | Transparency | Whitebox | Greybox | Blackbox |
-| Scenarios | CoP, CoN (separate) | CoN only | CoP or CoN (single) |
-| Model Equivalence | Required | Augmentation allowed | Augmentation allowed |
+| Scenarios | CoP, CoN (separate) | CoN only | CoP only (v1.0) |
+| Unit of comparison | Benchmark (model) | Benchmark (model) | Task |
+| Model Equivalence | Required | Augmentation allowed | Not required (methodology required) |
+| Model | Reference model | Reference model, augmented | Any model that performs the task |
+| Drafter | Approved list | Modification allowed | Any, or none |
+| Accuracy | Gated | Gated (audit + accuracy) | Reported, not gated |
+| Power normalization | Required | Deferred | Required |
 | Code Visibility | Full | API-level | None |
 | Audit / Compliance | Yes | Yes (audit + accuracy) | No |
 | Retraining Allowed | No | Yes (with disclosure) | Yes |
-| Public Availability | Not required | Required (GA service) | Not required |
+| Public Availability | Not required | Required (GA service) | Per publication status |
 
 ---
 
@@ -412,7 +526,7 @@ of 8,000 tokens/s at concurrency 128."*
 | Standardized — CoP | Required | Required | N/A |
 | Standardized — CoN | Required | Required | N/A |
 | Serviced — CoN | Required | Optional | Required |
-| RDI | Optional | Optional | Optional |
+| Open — CoP | Optional | Optional | Optional |
 
 - **By Any 3rd Party (MLC Peer):** A review committee member or designated auditor can reproduce the
   benchmark result using the submitted materials. For Standardized, this means building from
@@ -435,7 +549,7 @@ of 8,000 tokens/s at concurrency 128."*
 | Standardized — CoP | Required | Required |
 | Standardized — CoN | Required | Required |
 | Serviced — CoN | N/A | Optional |
-| RDI | Optional | Optional |
+| Open — CoP | Optional | Optional |
 
 **Hardware**
 
@@ -444,7 +558,7 @@ of 8,000 tokens/s at concurrency 128."*
 | Standardized — CoP | Required | Required | Required |
 | Standardized — CoN | Required | Required | Required |
 | Serviced — CoN | Optional | Required | Optional |
-| RDI | Required | Required | Optional |
+| Open — CoP | Required | Required | Optional |
 
 **Hardware details:** accelerator model, count, memory capacity, host CPU/memory, and the
 interconnect type and topology (e.g., NVLink, InfiniBand, Ethernet, routing layer). For Serviced
@@ -470,6 +584,11 @@ across divisions:
   measurement. Complete-response token-count metrics such as `system_tps` are computed from the
   reference tokenizer applied to the fully reconstructed assistant response through the benchmark
   model's official reference chat template, not from any tokenizer used internally by the SUT.
+  - *Open division.* A submitted Open model may use a different tokenizer from the task's reference
+    models. Token counts are nonetheless taken with the **task's designated reference tokenizer**
+    ([§3.1.1](#311-tasks)), never the submitted model's own, so that a model cannot raise its
+    `system_tps` by tokenizing the same text into more tokens
+    ([OPEN-TOK](#open-tok-reference-tokenizer-for-open-submissions)).
 - **Complete-response token counts are obtained by applying the reference tokenizer once per
   completed assistant response.** Visible-output and reasoning fragments are reassembled in arrival
   order, while tool-call fragments are reassembled by tool-call list index as defined below. The
@@ -568,10 +687,12 @@ already present for an empty assistant message is not.
 > the source of truth for Endpoints submissions.
 
 These rules define what it means for a Standardized division submission to be "model equivalent" to
-the reference implementation. The subsections below define which implementation choices are
-permitted; the accuracy quality target (§4.3) then determines whether a permitted approximation is
-acceptable in a given submission. Passing the accuracy gate is necessary but not sufficient — see
-[§2.9.8](#298-accuracy-gate).
+the reference implementation. They do not apply to the Open division
+([§2.4.1](#241-tasks-datasets-and-methodology)), which is exempt from model equivalence but not from
+the response-caching prohibition of [§2.9.5](#295-kv-cache-rules). The subsections below define
+which implementation choices are permitted; the accuracy quality target (§4.3) then determines
+whether a permitted approximation is acceptable in a given submission. Passing the accuracy gate is
+necessary but not sufficient — see [§2.9.8](#298-accuracy-gate).
 
 #### 2.9.1 Reference Implementation
 
@@ -1239,9 +1360,44 @@ match the unspeculated target in distribution, not token for token.
 
 ### 3.1 Benchmark Definition
 
-A benchmark in MLPerf Endpoints is defined by a specific model, task, and quality target. Each
-benchmark has a reference implementation that defines the correct endpoint interface, input/output
-format, and accuracy evaluation method.
+MLPerf Endpoints distinguishes a **task** from a **benchmark**:
+
+- A **task** is the work an endpoint is asked to do: a dataset, the input/output format, and the way
+  the output is evaluated ([§3.1.1](#311-tasks)). A task is independent of any one model.
+- A **benchmark** is a task paired with a specific reference model and a quality target. Each
+  benchmark has a reference implementation that defines the correct endpoint interface,
+  input/output format, and accuracy evaluation method.
+
+Standardized and Serviced results are reported per benchmark, because the model is fixed by the
+benchmark. Open results are reported per task, because the model is not
+([§2.4](#24-open-division)).
+
+#### 3.1.1 Tasks
+
+MLPerf Endpoints v1.0 defines four tasks.
+
+| Task | Kind | Reference benchmarks | Dataset |
+|---|---|---|---|
+| **Reasoning** | Single-turn | DeepSeek R1 | The Reasoning dataset of the DeepSeek R1 reference implementation. |
+| **PubMed summarization** | Single-turn | GPT-OSS 120B | The PubMed summarization dataset of the GPT-OSS 120B reference implementation. |
+| **CNN/DailyMail summarization** | Single-turn | Llama-3.1-8B-Instruct | The CNN/DailyMail dataset of the Llama-3.1-8B-Instruct reference implementation. |
+| **Agentic** | Multi-turn | Kimi K3, DeepSeek-V4.1-Flash, Qwen3.6-35B-A3B | One Agentic dataset, shared by all three agentic benchmarks. |
+
+- **Single-turn tasks** each have their own dataset and exactly one reference benchmark. The three
+  legacy LLM benchmarks are single-turn.
+- **The Agentic task** covers every agentic benchmark. All agentic benchmarks use the same dataset,
+  so an agentic benchmark is a choice of model on a common task rather than a task of its own.
+- **A task's dataset is the same in every division.** The Standardized benchmarks for a task and the
+  Open submissions for that task run on the same performance and accuracy datasets
+  ([§2.4.1](#241-tasks-datasets-and-methodology)).
+- **Each task designates one reference tokenizer**, used to count tokens for every submission to
+  the task regardless of the model served ([§2.8](#28-tokenizer-rules)). For a single-turn task it
+  is the tokenizer of its reference model. The Agentic task has three reference models, and which
+  tokenizer counts for it is open
+  ([OPEN-TOK](#open-tok-reference-tokenizer-for-open-submissions)).
+- **Tasks are versioned with the round.** The task list is published in the reference repository
+  with the model list ([§3.2](#32-supported-models)); new tasks are proposed through the same
+  roadmap process.
 
 ### 3.2 Supported Models
 
@@ -1252,8 +1408,8 @@ by the [reference implementation](#291-reference-implementation). Each supported
 by:
 
 - A Hugging Face model ID (or equivalent checksummed source).
-- The task category (text generation, summarization, reasoning, etc.) and the input/output modality
-  (text, token IDs, streaming, non-streaming).
+- The [task](#311-tasks) it performs and the input/output modality (text, token IDs, streaming,
+  non-streaming).
 
 > [!NOTE]
 > The model list for each submission round is published in the MLPerf Endpoints reference repository
@@ -1262,14 +1418,14 @@ by:
 
 The list of benchmarks, models, and reference implementation for MLPerf Endpoints v1.0 is:
 
-| Benchmark Type | Model Name | Reference Implementation |
-|---|---|---|
-| Legacy LLM | DeepSeek R1 | [Reference](https://github.com/mlcommons/endpoints/tree/main/examples/07_DeepSeekR1_Example) |
-| Legacy LLM | GPT-OSS 120B | [Reference](https://github.com/mlcommons/endpoints/tree/main/examples/04_GPTOSS120B_Example) |
-| Legacy LLM | Llama-3.1-8B-Instruct | [Reference](https://github.com/mlcommons/endpoints/tree/main/examples/05_Llama_Examples#llama-31-8b-instruct) |
-| Agentic | Kimi K3 | [Reference](https://github.com/mlcommons/endpoints/tree/main/examples/10_Agentic_Inference#kimi-k3) |
-| Agentic | DeepSeek-V4.1-Flash | [Reference](https://github.com/mlcommons/endpoints/tree/main/examples/10_Agentic_Inference#deepseek-v41-flash) |
-| Agentic | Qwen3.6-35B-A3B | [Reference](https://github.com/mlcommons/endpoints/tree/main/examples/10_Agentic_Inference#qwen36-35b-a3b) |
+| Benchmark Type | Task | Model Name | Reference Implementation |
+|---|---|---|---|
+| Legacy LLM | Reasoning | DeepSeek R1 | [Reference](https://github.com/mlcommons/endpoints/tree/main/examples/07_DeepSeekR1_Example) |
+| Legacy LLM | PubMed summarization | GPT-OSS 120B | [Reference](https://github.com/mlcommons/endpoints/tree/main/examples/04_GPTOSS120B_Example) |
+| Legacy LLM | CNN/DailyMail summarization | Llama-3.1-8B-Instruct | [Reference](https://github.com/mlcommons/endpoints/tree/main/examples/05_Llama_Examples#llama-31-8b-instruct) |
+| Agentic | Agentic | Kimi K3 | [Reference](https://github.com/mlcommons/endpoints/tree/main/examples/10_Agentic_Inference#kimi-k3) |
+| Agentic | Agentic | DeepSeek-V4.1-Flash | [Reference](https://github.com/mlcommons/endpoints/tree/main/examples/10_Agentic_Inference#deepseek-v41-flash) |
+| Agentic | Agentic | Qwen3.6-35B-A3B | [Reference](https://github.com/mlcommons/endpoints/tree/main/examples/10_Agentic_Inference#qwen36-35b-a3b) |
 
 
 **Approved drafter lists.** For benchmarks that support speculative decoding, the approved drafter
@@ -1284,7 +1440,8 @@ listed checkpoints are approved with them and need not appear on the list
 Submitters may apply quantization, format conversion, or other weight transformations to the
 reference weights, subject to the accuracy quality target. All transformations must be documented in
 the submission. For the Standardized division, the full set of permitted and prohibited
-transformations is defined in [§2.9.3 Model Weight Rules](#293-model-weight-rules).
+transformations is defined in [§2.9.3 Model Weight Rules](#293-model-weight-rules). The Open
+division is not subject to this section ([§2.4.2](#242-model-and-disclosure)).
 
 ---
 
@@ -1483,11 +1640,12 @@ without it a larger system trivially out-performs a smaller one, and a buyer can
 delivers more for a given deployment budget.
 
 **Scope.** Power normalization applies to **all Standardized division submissions, in both the
-Client on Prem (CoP) and Client over Network (CoN) scenarios**
-([§2.1](#21-client-deployment-scenarios)). Normalization options for the **Serviced** division —
-managed endpoints, CSP-hosted services, and similar offerings, where provisioned power is not a
-property the submitter controls or discloses — will be introduced in a later version. RDI
-submissions MAY report normalized throughput but are not required to.
+Client on Prem (CoP) and Client over Network (CoN) scenarios**, and to **all Open division
+submissions**, which are Client on Prem ([§2.1](#21-client-deployment-scenarios),
+[§2.4](#24-open-division)). The rules of this section are the same for both divisions. Normalization
+options for the **Serviced** division — managed endpoints, CSP-hosted services, and similar
+offerings, where provisioned power is not a property the submitter controls or discloses — will be
+introduced in a later version.
 
 #### 4.5.1 Power Normalization Roadmap and Rationale
 
@@ -2579,7 +2737,7 @@ Endpoints submissions must include the following metadata:
 
 | Field | Description |
 |---|---|
-| `division` | `Standardized`, `Serviced`, or `RDI`. |
+| `division` | `Standardized`, `Serviced`, or `Open`. |
 | `system_name` | Submitter selected string to describe the system under test (SUT). |
 | `shortened_system_name` |  Shortened `system_name` that's at most 20 characters. |
 | `system_availability_status` | `Available` , `Preview`, or `RDI` (not available for purchase soon) at submission time. |
@@ -2710,7 +2868,8 @@ Each measurement point must be accompanied by a YAML configuration file specifyi
 | `runtime_settings` | The `RuntimeSettings` used for this run (load pattern, `min_duration_ms`, `min_sample_count`, `stream_all_chunks`, etc.). |
 | `dataset` | Dataset name and any `n_samples_from_dataset` override (if applicable). |
 | `warmup` | The warmup procedure declaration required by [§6.3.3](#633-documentation-requirements) — `duration_s`, `requests_issued`, `requests_completed`, `data_source` (description of the warmup data and its origin), `concurrency`, and `initialization_steps` (platform-specific setup completed before `TEST_STARTED`). |
-| `division` | `Standardized`, `Serviced`, or `RDI`. <!-- TODO: also listed in §8.2 pending placement review --> |
+| `division` | `Standardized`, `Serviced`, or `Open`. <!-- TODO: also listed in §8.2 pending placement review --> |
+| `task` | The [task](#311-tasks) the submission is for: `reasoning`, `pubmed_summarization`, `cnn_dailymail_summarization`, or `agentic`. For Standardized and Serviced it is fixed by the benchmark model; for Open it is the submitter's declaration and determines the dataset ([§2.4.1](#241-tasks-datasets-and-methodology)). |
 | `max_supported_concurrency` | Declared Maximum Supported Concurrency `M`. |
 | `model_name` | Display name of model, should be consistent across all external usages. |
 | `model_precision` | Lowest precision numerical format used for the weights of the model. For example, if a model comprises FP16 and FP8, then model_precision is FP8. |
@@ -2725,10 +2884,11 @@ Each measurement point must be accompanied by a YAML configuration file specifyi
 | `speculative_decoding` | If used for this point: drafter model ID/checksum, precision, public release date, a link to the drafter's model card or technical report, and tokenizer-compatibility notes for the drafter/target pair. (Algorithm and per-point configuration are already covered by [§2.9.4](#294-speculative-decoding)'s disclosure requirements.) |
 | `nodes_used` | **Optional.** The nodes engaged at this point, for per-point power normalization ([§4.5.3](#453-normalized-metric)). A list of `{ system_node_ensemble_id, nodes }` entries — one entry for a homogeneous system, one per node type for a heterogeneous one. `nodes` is a whole number of nodes, rounded up from the accelerators engaged ([§4.5.3](#453-normalized-metric)), and MUST NOT exceed the `N` provisioned for that node set in `system_power.json`. **Omitting this field normalizes the point by the full provisioned power of the system.** Single-node submissions need not declare it: the result is identical either way. |
 | `dp_shortfall` | Present only where `DP` is lower than `floor(A_provisioned / A_replica)` ([§4.5.3](#453-normalized-metric)). Declares the `DP` actually run, the `DP` the formula gives, and the reason the further replica could not be formed. Subject to Methodology objection during peer review. |
+| `open_model` | **Open division only.** Declares the served model ([§2.4.2](#242-model-and-disclosure)): `model_id`; `origin` (`reference`, `modified_reference`, `retrained`, `third_party`, or `other`); `changes` — how the model differs from the task's reference models (quantization, pruning, sparsification, fine-tuning, retraining, architecture); `tokenizer` — the served model's own tokenizer, recorded for information (token counts use the task's reference tokenizer, [§2.8](#28-tokenizer-rules)); `drafter` — the drafter ID or checksum, or `none`; `checkpoint_digest` — **required where the model is not publicly available at submission** ([§2.4.2](#242-model-and-disclosure)): a manifest giving, for every tensor, its name, dtype, shape, and a SHA-256 digest of its raw bytes, and a digest of each configuration, tokenizer, and chat-template file; and `trained_on_evaluation_data: false`, the attestation that the model was not trained on the task's accuracy or performance dataset. A drafter's details are also given in `speculative_decoding`. |
 
 ### 8.4 Software Disclosure
 
-For **Standardized** and **RDI** division submissions, all software components that substantially
+For **Standardized** and **Open** division submissions, all software components that substantially
 determine ML performance must be disclosed. This includes, at minimum:
 
 - Inference serving framework (name, version, commit hash or release tag).
@@ -2761,7 +2921,7 @@ The ID of a provisionally published result also ends in `.p` (see Provisional re
 | `major-version` | Major version of the MLPerf Endpoints rules under which the result was submitted (e.g., `1` for v1.0). |
 | `minor-version` | Minor version of the same (e.g., `0` for v1.0). |
 | `cohort-number` | Cohort Number for this submission (e.g., `0` for the first cohort of a given version, `1` for the second, etc.). For a provisionally published result, the number of the first cohort date on or after the day (Pacific Time) it first became publicly visible (see Provisional results below). |
-| `model_id` | Benchmark model identifier from the round's supported model list ([§3.2](#32-supported-models)). Must match `model_name` in `point.yaml` ([§8.3](#83-measurement-point-yaml)). |
+| `model_id` | Benchmark model identifier from the round's supported model list ([§3.2](#32-supported-models)). Must match `model_name` in `point.yaml` ([§8.3](#83-measurement-point-yaml)). For an Open submission it is the submitter-declared `open_model.model_id`, which need not appear in the supported model list. |
 | `dataset_id` | Identifier of the dataset used for the performance and accuracy runs, as named in the benchmark definition ([§3.1](#31-benchmark-definition)) and recorded in each point's `dataset` field ([§8.3](#83-measurement-point-yaml)). |
 | `entry-number` | Sequence number assigned at publication, unique within the preceding four components. A provisional ID and the official ID it becomes share one entry number. |
 
@@ -2802,7 +2962,7 @@ performs the following checks:
 |---|---|---|
 | **Submission completeness** | All required files, YAML configurations, result artifacts, and system descriptions are present. | Reject submission. |
 | **Shared path resolution** | Each point's `shared_src` and `shared_docs` resolve to an existing directory under the submission root. | Reject submission. |
-| **Power descriptor** | A `system_power.json` conforming to the [Appendix E](#appendix-e-system_powerjson-field-reference) schema is present for each system, and passes the validation rules of [E.7](#e7-validation). Required for all Standardized submissions, CoP and CoN. | Reject submission. |
+| **Power descriptor** | A `system_power.json` conforming to the [Appendix E](#appendix-e-system_powerjson-field-reference) schema is present for each system, and passes the validation rules of [E.7](#e7-validation). Required for all Standardized submissions, CoP and CoN, and for all Open submissions. | Reject submission. |
 | **Per-point node declaration** | Where a point declares `nodes_used` ([§8.3](#83-measurement-point-yaml)): every `system_node_ensemble_id` resolves to a node set in `system_power.json`; each `nodes` value is a positive integer not exceeding that set's provisioned `N_s`; and the implied accelerator count is consistent with the parallelism configuration in `system_desc.json` ([§4.5.3](#453-normalized-metric)). | Reject submission. |
 | **Per-point denominator** | `system_tps_per_kw` at each point equals `system_tps / point_power_kw` recomputed by the checker, with `Y_s = N_s` for any point not declaring `nodes_used`. | Reject submission. |
 | **Maximal engagement** | Accelerators engaged at each point equal `DP × A_replica` with `DP = floor(A_provisioned / A_replica)`, derived from the point's parallelism configuration ([§4.5.3](#453-normalized-metric)). A point falling short without a `dp_shortfall` declaration is non-conforming. | Reject submission. |
@@ -2826,13 +2986,34 @@ performs the following checks:
 | **Warmup logs retained** | Warmup request logs are retained and available for reviewer inspection (see [§6.3.2](#632-discard-policy)). | Flag non-compliant points. |
 | **Metric consistency** | The valid per-response TPOT distribution must be non-empty with a finite, strictly positive P90; the normalized P90 value in milliseconds is `tpot_p90_ms` and `tps_per_user = 1000 / tpot_p90_ms`. The authoritative result schema defines TPOT serialization and units. | Flag inconsistent points. |
 | **Agentic metric consistency** | Reported agentic metrics are derivable from their §4 definitions. | Flag inconsistent points. |
-| **Accuracy** | Required results satisfy §4.3's band assignment and single-turn or multi-turn gate. | Reject submission. |
+| **Accuracy** | Required results satisfy §4.3's band assignment and single-turn or multi-turn gate. Not applied to Open ([below](#open-division-in-the-automated-checks)). | Reject submission. |
 | **Accuracy validation** | Validation results are present for all points required by §5.3 and satisfy the applicable single-turn or multi-turn gate in §4.3. For agentic benchmarks, the mean is over the four SWE-bench results only. | Reject submission. |
 | **Agentic inline accuracy** | Every submitted agentic performance point, including all submitter's-choice points, reports an inline score from its performance run and individually meets the model-specific threshold (§4.3). Missing, null, or below-threshold scores are non-conforming. | Reject submission. |
 | **Seed-set validity** | For an initial submission, every point must record the same seed set, and that set must have been published for `target_cohort` or one of the three immediately preceding cohorts. For an amendment, every new or replacement point must match the original submission's bound seed set; the four-cohort adoption test is not reapplied using the amendment's later cohort. See [Submission Rules §4.6](endpoints_submission_rules.md#46-seed-rotation). | Reject submission. |
 | **Configuration consistency** | Same model, endpoint configuration, software stack, and seed set across all measurement points. | Flag inconsistencies. |
 | **Approved drafter** | For points using speculative decoding, the disclosed drafter matches an entry on the benchmark's published approved drafter list — by weight checksum, or by target checksum plus configuration for a configuration-identified entry — or is a native head, identified by the model ID and checksum of an approved checkpoint that ships it ([§2.9.4](#294-speculative-decoding)/[§3.2](#32-supported-models)). | Reject non-conforming points. |
 | **Drafter approval lead time** | The drafter used was approved at least two cohorts before the submission's `target_cohort`; a native head counts from its checkpoint's approval cohort ([§2.9.4](#294-speculative-decoding)). | Reject non-conforming points. |
+| **Task declared** | Each point's `task` is one of the round's tasks ([§3.1.1](#311-tasks)), is consistent across all points, and matches the benchmark model for a Standardized or Serviced submission. The point's `dataset` is the task's dataset. | Reject submission. |
+| **Open scenario** | An Open submission is a Client on Prem submission ([§2.4](#24-open-division)). | Reject submission. |
+| **Open model declaration** | An Open submission carries an `open_model` block with every field of [§8.3](#83-measurement-point-yaml), including `trained_on_evaluation_data: false`, and a `checkpoint_digest` where the model is not publicly available at submission. A non-Open submission carries none. | Reject submission. |
+| **Open accuracy reported** | Every accuracy result [§4.3](#43-accuracy-metric) requires — the `N` validation results and, for the Agentic task, every inline score — is present and recorded. Its value is not checked against a threshold. | Reject submission. |
+
+#### Open Division in the Automated Checks
+
+The Open division is exempt from the accuracy gate and from the approved-drafter rules. For an Open
+submission:
+
+- **Do not apply:** **Accuracy**, **Accuracy validation** and **Agentic inline accuracy** (their
+  band and threshold conditions), **Approved drafter**, and **Drafter approval lead time**.
+- **Apply unchanged:** every other check, including **Power descriptor**, **Per-point node
+  declaration**, **Per-point denominator** and **Maximal engagement** (power normalization is
+  mandatory for Open, [§4.5](#45-performance-normalization)), **Accuracy run count** (an Open
+  submission still runs exactly `N` accuracy validations), **Point count**, region coverage,
+  **Offline point present**, **Load pattern**, **Run duration**, **Minimum query count**,
+  **Streaming config**, **Warmup metadata**, **Metric consistency**, **Seed-set validity**, and
+  **Configuration consistency**.
+- **Added:** **Task declared** applies to every division; **Open scenario**, **Open model
+  declaration**, and **Open accuracy reported** apply to Open only.
 
 ### 9.2 Manual Review Focus Areas
 
@@ -2876,19 +3057,132 @@ Entries marked **Resolved** record a decision that has been taken and is already
 operative sections; they are retained here for traceability, and the operative section is the source
 of truth. An entry may carry both — a settled core with a narrower question still open.
 
-### \[RDI-COMP\] Comparability Across Publication Status Categories
+### \[RDI-COMP\] Comparability Across Divisions and Publication Status Categories
 
-**Question:** Should RDI results be directly comparable to Available and Preview results on the same
-charts?
+> [!NOTE]
+> This entry carries both a **Resolved** core and a narrower **Open** question. The tag keeps its
+> original name for traceability; the division it first concerned is now the
+> [Open division](#24-open-division).
 
-**Context:** Currently all three categories are plotted together. RDI systems may have unfair
+**Resolved — Open results are not co-displayed with Standardized or Serviced results.** The draft
+"RDI division" was both a division and a publication status, and the original question — whether
+its results should share a chart with Available and Preview results — conflated the two. With the
+division renamed Open ([§2.4](#24-open-division)) the two separate:
+
+| Question | Resolution |
+|---|---|
+| Are Open results comparable to Standardized or Serviced results? | **No.** The model, and therefore the accuracy, is free by design. Open results are published in a **separate results table per [task](#311-tasks)**, as MLPerf Inference publishes Open separately from Closed, and never on a Standardized or Serviced chart ([§2.4.3](#243-result-naming-and-publication)). |
+| Are Open results comparable to each other? | **Within a task, yes** — they share the task's dataset, workload, and token counting. Their accuracy is reported alongside, since it is not gated. |
+
+**Open — RDI-status results against Available and Preview results.** The original question stands
+for the publication-status dimension, within a division: Open, Standardized, and Serviced results
+can each carry RDI status ([Submission Rules §7](endpoints_submission_rules.md#7-publication)).
+
+**Context:** Currently all three statuses are plotted together. RDI-status systems may have unfair
 advantages (unavailable hardware, prototype software) that make direct comparison misleading.
 
 **Options under consideration:**
 
-1. Display all categories on the same chart with clear visual distinction (current approach).
-2. Display RDI on separate charts.
+1. Display all statuses on the same chart with clear visual distinction (current approach).
+2. Display RDI-status results on separate charts.
 3. Allow submitters to opt in to co-display with Available/Preview.
+
+### \[OPEN-ACC\] Accuracy Without a Hidden Test Set
+
+**Question:** The Open division reports accuracy without gating it
+([§2.4.2](#242-model-and-disclosure)), on the **same public datasets** as Standardized. How is a
+reported Open accuracy to be trusted when the evaluation data is public and the model may be of any
+origin?
+
+**Context:** MLPerf Inference's Open division relies on a rule that the model not be trained on the
+validation set. Here that rule is enforced only by the submitter's attestation
+(`trained_on_evaluation_data: false`, [§8.3](#83-measurement-point-yaml)), and Open submissions are
+exempt from compliance tests. A retrained model could have seen the accuracy set, and a reported
+accuracy would then be inflated without anything in the submission showing it. There is no hidden
+test set to measure against, and v1.0 Open is Client on Prem only, so MLCommons does not run the
+accuracy itself.
+
+**Options under consideration:**
+
+1. **Attestation and disclosure only** (current draft). Peer review may challenge an attestation or
+   a disclosed origin as a division-rules concern. The only control is the submitter's word.
+2. **Audit eligibility.** Open results may be nominated for audit
+   ([Submission Rules §10](endpoints_submission_rules.md#10-audit-process)). An audit re-runs the
+   public set, so it checks reproducibility of the reported figure, not contamination.
+3. **Held-out probe set.** MLCommons maintains a small held-out set per task, kept private, against
+   which reviewers or auditors compare the public-set accuracy. A large gap is grounds for
+   objection. Requires a rotating, confidential set and a way to run it on the submitter's endpoint.
+4. **Hidden set for Open only.** The accuracy run for Open uses a private dataset that MLCommons
+   holds and runs. Strongest control; conflicts with CoP-only in v1.0 and with "same datasets as
+   Standardized".
+
+Until decided, an Open accuracy figure is published as reported by the submitter and labelled as
+such.
+
+### \[OPEN-TOK\] Reference Tokenizer for Open Submissions
+
+**Question:** [§2.8](#28-tokenizer-rules) counts tokens with the task's **designated reference
+tokenizer**, so that an Open model with a different tokenizer cannot raise `system_tps` by
+tokenizing the same text into more tokens. For each single-turn task that tokenizer is the one of
+its sole reference model. The Agentic task has three reference models and three tokenizers
+([§3.1.1](#311-tasks)). Which one counts?
+
+**Options under consideration:**
+
+1. **Designate one** of the three as the Agentic task's counting tokenizer, for Open only.
+   Standardized agentic benchmarks continue to count with their own model's tokenizer.
+2. **Designate one for every agentic submission**, Standardized included. Puts all agentic results
+   on one unit, and changes the counts the Standardized agentic benchmarks would otherwise report.
+3. **A tokenizer-independent unit for Open** (for example characters or bytes of the response).
+   Removes the tokenizer dependence entirely, at the cost of a throughput that is not in tokens and
+   so is not comparable with Standardized numbers.
+4. **Submitter's choice among the three, declared.** Not recommended: the choice is a free knob on
+   the reported throughput.
+
+### \[OPEN-PRERELEASE\] Pre-Release Models in Open Submissions
+
+> [!NOTE]
+> This entry carries both **Resolved** points and **Open** questions. The provision is itself
+> proposed for working group discussion, so "Resolved" here means the discussion has settled the
+> point for the draft text, not that the provision is ratified.
+
+**Provision** ([§2.4.2](#242-model-and-disclosure)): an Open submission may use a model checkpoint
+that is not public at submission, provided it is public at final publication. Such a submission may
+not use provisional publication, and must make the model available to the review committee for
+validation, verification, and reproducibility.
+
+**Resolved, recorded here for traceability:**
+
+| Question | Resolution |
+|---|---|
+| Who gets access? | **Every member of the review committee.** The model is not uploaded to the shared review repository. The submitter may require an NDA and may distribute by a secure channel of its choosing. |
+| What form of access? | The model itself, distributed by the submitter, not a hosted endpoint. |
+| Must the released model match the one reviewed? | **Yes.** Drafted as bit-exact on tensor contents, with byte-identical configuration, tokenizer, and chat-template files. Shard layout and file format are not part of the identity. A digest is declared at submission and checked by the review chair before publication. *The bit-exact standard is the draft's proposal; confirm it.* |
+| What if the model never becomes public? | Publication is held for at most 60 days after the completion of review, then the result is withdrawn. *The withdrawal at the end of the window is the draft's reading; confirm it.* |
+
+**Open — publication status.** Availability is tested at submission
+([Submission Rules §7.2](endpoints_submission_rules.md#72-available)), so a non-public model makes
+the submission Preview or RDI at submission. The bar proposed here — public at final publication —
+is stricter than Preview's 180 days but is not tied to either status. Should the model component
+instead be tested at final publication, which would allow such a submission to be Available? How
+does the 221-day RDI cooling-off apply if the model is public weeks later?
+
+**Other open questions:**
+
+1. **What "publicly available" means.** The same bar as
+   [Submission Rules §7.2.4](endpoints_submission_rules.md#724-available-models) (commercially
+   accessible channels, a commercially permissive license), or only that the weights can be
+   downloaded?
+2. **Timing and terms of access.** Peer review runs for three weeks. Must access be granted by the
+   start of peer review? A committee member whose organization declines the NDA cannot review the
+   model; does that member's review of the submission still count, and does the committee still
+   reach quorum?
+3. **Digest scope.** Is a per-tensor digest manifest the right standard for the checkpoint
+   identity, and who computes the digest that the chair confirms against?
+4. **The training-data attestation.** A non-public model's training data cannot be inspected by
+   anyone outside the submitter, which sharpens
+   [OPEN-ACC](#open-acc-accuracy-without-a-hidden-test-set). Does validation include checking the
+   attestation, and how?
 
 ### \[CUSTOM-SKU\] Production Hardware Not Available for General Purchase
 
@@ -2969,10 +3263,9 @@ specified ([§4.5.1](#451-power-normalization-roadmap-and-rationale)). The roadm
 measured power as an additional normalization option; whether that constitutes Tier 1, and what
 evidence and instrumentation it would require, is to be defined in a later version.
 
-**Open — Serviced division normalization.** Power normalization is mandatory for Standardized (CoP
-and CoN) and optional for RDI. Normalization options for Serviced — managed endpoints, CSP-hosted
-services, and similar — are deferred to a later version. Whether RDI should remain optional or be
-brought into line with Standardized is worth confirming.
+**Open item — Serviced division normalization.** Power normalization is mandatory for Standardized
+(CoP and CoN) and for the Open division. Normalization options for Serviced — managed endpoints,
+CSP-hosted services, and similar — are deferred to a later version.
 
 **Resolved, recorded here for traceability:**
 
@@ -2982,7 +3275,7 @@ brought into line with Standardized is worth confirming.
 | Normalized metric | **`system_tps_per_kw`** = total system throughput ÷ `point_power_kw`, evaluated **per measurement point** ([§4.5.3](#453-normalized-metric)). Provisioned power is fixed per system; the denominator scales by the node fraction `Y_s / N_s` engaged at each point, rounded up to whole nodes. Single-node submissions have a constant denominator. |
 | Per-point node declaration | Optional `nodes_used` field in the measurement-point YAML ([§8.3](#83-measurement-point-yaml)), by node type. Omitted ⇒ the point is normalized by full provisioned power. |
 | Partially provisioned systems | Verified public documentation; rack-level node scaling `P_rack × Y/N` for whole nodes ([§4.5.2.1](#4521-rack-level-node-scaling)); or the MLC formula with component counts limited to what is provisioned. Linear scaling does not apply within a node. |
-| Scope | All Standardized CoP and CoN submissions; Serviced deferred; RDI optional. |
+| Scope | All Standardized CoP and CoN submissions and all Open submissions; Serviced deferred. |
 | Estimated-power labelling | Results tagged **"MLC Estimated Power"** where values were not supplied by the submitter or arise from comprehensive testing. |
 | Descriptor file | `system_power.json` is required for a valid submission, defined field-by-field in [Appendix E](#appendix-e-system_powerjson-field-reference), and checked at automated compliance ([§9.1](#91-automated-checks)). Two schema choices remain open for the working group — per-value sourcing and the node-set array ([E.7](#e7-validation)). |
 
