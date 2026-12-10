@@ -490,8 +490,11 @@ during which the Endpoints programme stops. During a scheduled pause:
 
 - **No new submissions are accepted.** `endpoints-submission-cli submissions create` refuses to
   submit. Dry runs, updates to existing submissions and withdrawals are still allowed.
-- **Nothing is published.** A cohort date that falls inside the pause is skipped, not moved.
-  Submissions that would have published on it publish on the first cohort date after the pause.
+- **Nothing is published from the pause's publication stop date.** That date is the pause's
+  first day unless the announcement sets a later one, so that a cohort early in the pause can
+  still publish. A cohort date from the publication stop date to the end of the pause is skipped,
+  not moved. Submissions that would have published on it publish on the first cohort date after
+  the pause.
 - **No submission enters peer review.** A submission still in automated compliance (§6.1) when the
   pause starts enters peer review after the pause ends.
 - **Every review clock stops.** Days in the pause do not count toward any window or deadline in
@@ -503,9 +506,12 @@ during which the Endpoints programme stops. During a scheduled pause:
 
 Scheduled pauses:
 
-| Pause | First day | Last day | Clocks restart | Skipped cohort | Next cohort |
+| Pause | First day | Last day | Publication stops | Clocks restart | Next cohort |
 |---|---|---|---|---|---|
-| End-of-year 2026 | 2026-12-15 | 2027-01-02 | 2027-01-03 | 2026-12-C1 (Dec 16) | 2027-01-C0 (Jan 6) |
+| End-of-year 2026 | 2026-12-15 | 2027-01-02 | 2026-12-17 | 2027-01-03 | 2027-01-C0 (Jan 6) |
+
+The end-of-year 2026 pause skips no cohort: the 2026-12-C1 cohort publishes on December 16 as
+scheduled.
 
 *Example:* Peer review started on December 1, 2026. Without the pause, the Week 3 window would
 close on December 22 and the Week 6 window on January 12. With the end-of-year 2026 pause, they
