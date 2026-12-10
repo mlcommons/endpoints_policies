@@ -29,6 +29,7 @@
    - [4.4 Benchmark Roadmap](#44-benchmark-roadmap)
    - [4.5 Review Cycle Example](#45-review-cycle-example)
    - [4.6 Seed Rotation](#46-seed-rotation)
+   - [4.7 Scheduled Pauses](#47-scheduled-pauses)
 5. [Submission](#5-submission)
    - [5.1 Registration](#51-registration)
    - [5.2 How to Submit](#52-how-to-submit)
@@ -482,6 +483,40 @@ what lets a rolling submission keep growing without seed rotation ever cutting i
 
 ---
 
+### 4.7 Scheduled Pauses
+
+MLCommons may announce a **scheduled pause**: a span of Pacific calendar dates, both ends inclusive,
+during which the Endpoints programme stops. During a scheduled pause:
+
+- **No new submissions are accepted.** `endpoints-submission-cli submissions create` refuses to
+  submit. Dry runs, updates to existing submissions and withdrawals are still allowed.
+- **Nothing is published from the pause's publication stop date.** That date is the pause's
+  first day unless the announcement sets a later one, so that a cohort early in the pause can
+  still publish. A cohort date from the publication stop date to the end of the pause is skipped,
+  not moved. Submissions that would have published on it publish on the first cohort date after
+  the pause.
+- **No submission enters peer review.** A submission still in automated compliance (§6.1) when the
+  pause starts enters peer review after the pause ends.
+- **Every review clock stops.** Days in the pause do not count toward any window or deadline in
+  these rules. This includes the peer review (Week 3) and objection resolution (Week 6) windows,
+  the submitter and objector response windows, the non-response penalty thresholds and meeting
+  escalation (§6.3, §6.4), and the Preview clock (§7.3.1). A window that spans the pause closes
+  later by the pause's length. A clock that would start during the pause starts on the first day
+  after it.
+
+Scheduled pauses:
+
+| Pause | First day | Last day | Publication stops | Clocks restart | Next cohort |
+|---|---|---|---|---|---|
+| End-of-year 2026 | 2026-12-15 | 2027-01-02 | 2026-12-17 | 2027-01-03 | 2027-01-C0 (Jan 6) |
+
+The end-of-year 2026 pause skips no cohort: the 2026-12-C1 cohort publishes on December 16 as
+scheduled.
+
+*Example:* Peer review started on December 1, 2026. Without the pause, the Week 3 window would
+close on December 22 and the Week 6 window on January 12. With the end-of-year 2026 pause, they
+close on January 10 and January 31, 2027.
+
 ## 5. Submission
 
 ### 5.1 Registration
@@ -702,7 +737,8 @@ process (see [§6.6](#66-late-objections-post-week-6)).
 - Once an objection is filed, the **submitter must post an initial response within 3 business days
   (by 11:59PM PT on the 3rd business day)**, counting from the day the objection is filed. Business
   day counting accounts for local public holidays in the submitter's primary operating jurisdiction
-  — days falling on a local holiday do not count against the window. The response must either
+  — days falling on a local holiday do not count against the window. Days in a scheduled pause
+  (§4.7) do not count either. The response must either
   acknowledge the issue and include a reasonable **schedule for resolution** — which may extend into
   the objection resolution window if needed — or contest the objection with a counter-argument and
   supporting evidence.  If the submitter requires more time than initially forecasted in their
@@ -1211,7 +1247,8 @@ achieve Available status within the 180-day window, the result is automatically 
 
 - **Clock start:** The date of the cohort in which the result *first appears in the visualizer* —
   not the raw submission date.
-- **Clock duration:** 180 calendar days from the clock start.
+- **Clock duration:** 180 calendar days from the clock start. Days in a scheduled pause (§4.7) do
+  not count.
 - **Clock anchor:** Anchored to the first publication date. Pareto updates, corrections, or system
   description amendments do not reset the clock.
 
