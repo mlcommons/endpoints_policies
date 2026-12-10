@@ -236,6 +236,9 @@ treatment of sparse and approximate execution, and
   salt-uniquified token stream — see [§2.9.5 KV Cache Rules](#295-kv-cache-rules) for the operative
   rule.)
 - Coalescing identical queries (deduplicating duplicate queries in flight to amortize work across them).
+- For video benchmarks, reusing any state computed for an earlier query (text-encoder outputs,
+  latents, activations or frames) to serve a later query. Every clip is generated from its prompt
+  in full.
 - Modifying weights during the timed portion of an inference run (online learning).
 - Benchmark detection: the framework or system must not detect a benchmark workload and behave differently.
 - Input-based optimization: the submission's *implementation* (the framework, model artifacts,
@@ -606,7 +609,10 @@ repository. The reference implementation defines:
 - The accuracy evaluation methodology and quality target.
 - The endpoint API interface.
 - **Fixed configuration:** Configuration parameters explicitly designated as fixed by the reference
-  implementation MUST NOT be modified by submitters.
+  implementation MUST NOT be modified by submitters. For video benchmarks the generation settings
+  are fixed configuration: denoising steps, sampler and its shift, guidance scale and the guided
+  branches, negative prompt, any expert-switch boundary, resolution, frames per clip, and any fixed
+  initial latent.
 
 An **alternative reference implementation** may be designated by the working group for a specific
 architecture or hardware class, subject to passing the same accuracy quality target as the primary
@@ -938,6 +944,11 @@ compromising the accuracy gate's role as a model-output check.
 > is controlled by benchmark-specific flags and MUST be enabled for submissions.
 
 > [!NOTE]
+> Video benchmarks are not salted: a salt would change the prompt and so the clip. Cross-query reuse
+> is prohibited outright for video ([§2.2.1](#221-general-rules)) and checked by the output-caching
+> audit ([§9.1](#91-automated-checks)).
+
+> [!NOTE]
 > **Backward compatibility note.** This rule intentionally diverges from MLPerf Inference's KV-cache
 > FAQ, which states KV state "does not apply across queries". Endpoints submissions are not portable
 > to standard MLPerf Inference without disabling cross-query KV reuse; conversely, MLPerf Inference
@@ -962,7 +973,7 @@ thresholding. It does not govern transformations of the stored weights, which re
 [§2.9.3](#293-model-weight-rules).
 
 The operative test throughout is whether the technique **changes the tokens the model emits for any
-input**:
+input** (for video benchmarks, **the frames the model generates**):
 
 - Techniques that provably do not are permitted without an accuracy-gate condition
   ([§2.9.6.2](#2962-exact-sparse-execution-and-softmax-elision),
@@ -1105,6 +1116,10 @@ must introduce no divergence beyond the disclosed approximation.
   token. Components that do *not* participate in the forward pass, such as speculative-decoding
   heads, may likewise not be stripped from the derived checkpoint — see
   [§2.9.3](#293-model-weight-rules).
+- **Skipping or reusing denoiser computation (video benchmarks).** Reducing the number of denoising
+  steps, reusing an earlier step's output or features in place of computing a step (step or feature
+  caching), or skipping a guided or unguided branch on any step, whether or not the result passes
+  the accuracy gate.
 - **Softmax elision where the reference sampling configuration is stochastic** (temperature > 0,
   top-p, top-k), since sampling depends on the normalized probabilities.
 - **Softmax elision where the response returns token logprobs or probabilities**, unless those
@@ -1253,7 +1268,7 @@ by:
 
 - A Hugging Face model ID (or equivalent checksummed source).
 - The task category (text generation, summarization, reasoning, etc.) and the input/output modality
-  (text, token IDs, streaming, non-streaming).
+  (text, token IDs, video, streaming, non-streaming).
 
 > [!NOTE]
 > The model list for each submission round is published in the MLPerf Endpoints reference repository
@@ -1270,7 +1285,19 @@ The list of benchmarks, models, and reference implementation for MLPerf Endpoint
 | Agentic | Kimi K3 | [Reference](https://github.com/mlcommons/endpoints/tree/main/examples/10_Agentic_Inference#kimi-k3) |
 | Agentic | DeepSeek-V4.1-Flash | [Reference](https://github.com/mlcommons/endpoints/tree/main/examples/10_Agentic_Inference#deepseek-v41-flash) |
 | Agentic | Qwen3.6-35B-A3B | [Reference](https://github.com/mlcommons/endpoints/tree/main/examples/10_Agentic_Inference#qwen36-35b-a3b) |
+| Video | WAN 2.2 T2V A14B | [Reference](https://github.com/mlcommons/endpoints/tree/main/examples/09_Wan22_VideoGen_Example) |
 
+
+**Benchmark classes.** Benchmarks fall in three classes: non-agentic LLM (the Legacy LLM rows
+above), agentic and video. Unless a rule names a class, "non-agentic" covers non-agentic LLM and
+video benchmarks.
+
+**Video benchmarks.** A video benchmark counts its output in generated video frames, and each query
+returns one clip, not a token stream. Its metrics are defined in [§4.1](#41-primary-metrics). The
+reference fixes the frames per clip, the resolution and the generation settings
+([§2.9.1](#291-reference-implementation)). Where it also fixes an initial latent shared by every
+clip, the server MUST load that latent, whose sha256 the reference publishes, and each point
+declares the sha256 it loaded as `fixed_latent_sha256` ([§8.3](#83-measurement-point-yaml)).
 
 **Approved drafter lists.** For benchmarks that support speculative decoding, the approved drafter
 list is published in the reference repository alongside the model list, versioned per submission
@@ -1323,6 +1350,20 @@ level:
 > per measurement point. Additional TTFT percentiles (e.g., P50, P99) may be reported in a
 > submission YAML, but they are not plotted in the v1.0 publication chart.
 
+**Video benchmarks.** A video response is a clip, not a token stream, so a video benchmark reports
+the following metrics in place of `system_tps`, `tps_per_user`, `e2e_avg_interactivity` and
+`ttft_p90_ms`. Output is counted in video frames, so the metrics do not depend on clip length.
+
+| Metric | Symbol | Definition |
+|---|---|---|
+| System Frames per Second | `system_fps` | `system_fps = generated_clips × frames_per_sample / elapsed_duration_seconds`, where `elapsed_duration_seconds` runs from the first query issued to the last response received. A point with any failed query is invalid ([§9.1](#91-automated-checks)). |
+| FPS per Request | `fps_per_request` | `fps_per_request = frames_per_sample / latency_p90_s`, where `latency_p90_s` is the P90 of per-request latency in seconds. Higher is better. A value equal to the clip's frame rate means real time. |
+| Latency (P90) | `latency_p90_ms` | 90th-percentile time, in milliseconds, from query issuance until the client receives the complete response. |
+
+`frames_per_sample` (frames per clip) is defined by the reference. Where another rule names
+`system_tps`, `ttft_p90_ms` or `tps_per_user` and gives no video form, a video benchmark uses
+`system_fps`, `latency_p90_ms` or `fps_per_request` in its place.
+
 ### 4.2 Derived and Presentation Metrics
 
 > [!CAUTION]
@@ -1338,6 +1379,7 @@ charts use the percentile metric defined in [§4.1](#41-primary-metrics):
 | **System TPS vs. Concurrency** | **Y-axis:** `system_tps`. **X-axis:** `concurrency`. Shows aggregate throughput scaling with load. Each point annotated with its region. |
 | **TTFT (P90) vs. Concurrency** | **Y-axis:** `ttft_p90_ms`. **X-axis:** `concurrency`. Shows how first-token latency degrades with load. P90 is the default and the only percentile plotted for v1.0; additional percentiles are deferred to a later version (see [§4.1](#41-primary-metrics)). |
 | **Interactivity vs. Concurrency** | **Y-axis:** `tps_per_user`. **X-axis:** `concurrency`. Shows how per-user output rate degrades with load. |
+| **Video Pareto curve (System FPS vs. FPS per Request)** | The primary publication chart for video benchmarks. **Y-axis:** `system_fps`. **X-axis:** `fps_per_request`. Each point corresponds to a different concurrency level. Higher values are better on both axes. |
 
 ### 4.3 Accuracy Metric
 
@@ -1358,8 +1400,9 @@ server endpoint configuration, model weights, and software stack.
 
 | Benchmark type | Required accuracy validation runs (`N`) | Composition |
 |---|---|---|
-| Non-agentic | **5** | 4 concurrency regions + Offline |
+| Non-agentic LLM | **5** | 4 concurrency regions + Offline |
 | Agentic | **4** | One SWE-bench evaluation per concurrency region; the Offline point does not apply ([§5.7](#57-offline-point)) |
+| Video | One per submitted point: **4 + 1** (4 runs with an elected Offline), plus one per added point | 4 concurrency regions + Offline, and every added point. An elected Offline shares the $C_{max}$ point's run. |
 
 `N` is a fixed count, not a floor. A submission carrying results from more than one accuracy
 validation run for a region, or from any accuracy validation run at a submitter's-choice point, is
@@ -1367,12 +1410,18 @@ non-conforming and is rejected at automated compliance ([§9.1](#91-automated-ch
 accuracy scores are excluded from this count; an inline-only result neither fills a mandatory
 accuracy point nor counts as an extra accuracy validation run.
 
+**Video benchmarks** are the exception: every submitted point, including each point added beyond
+the mandatory ones, carries exactly one accuracy validation run, and the single-turn rules below
+apply to each run in full. `N` is then the number of submitted points (an elected Offline shares
+the $C_{max}$ run).
+
 *Rationale:* the multi-turn criterion below is a **mean** over the `N` results. If the number of
 accuracy validation runs were at the submitter's discretion, that mean could be shifted by adding
 runs at favourable operating points, and the threshold would no longer mean the same thing across
 submissions. Fixing `N` — and fixing *which* points it covers — keeps the accuracy criterion
 comparable. The three submitter's-choice performance points characterize the curve; they carry no
-accuracy validation run.
+accuracy validation run. Video results are gated per point, so an added point cannot shift a mean,
+and each added point carries its own run.
 
 For both single-turn and multi-turn benchmarks, accuracy validation runs are required at exactly
 those `N` points. Their results are gated as follows:
@@ -1394,7 +1443,8 @@ inline score is non-conforming. Scores at other points cannot compensate for a f
 Without `c_min_override`, the Ultra Low accuracy validation result MUST come from the mandatory
 point at the derived $C_{min}$. With an override, the submitter may designate any submitted point
 in $[1, C_{min}]$ as the mandatory Ultra Low point and submit its accuracy validation result.
-Other points in that region are submitter's-choice points and carry no accuracy validation run.
+Other points in that region are submitter's-choice points and, except for video benchmarks, carry
+no accuracy validation run.
 No result may fill two concurrency regions; use the same designated results for coverage and the
 multi-turn mean. The elected Offline exception (§5.7.2) remains applicable.
 
@@ -1461,9 +1511,11 @@ emits one verdict per run:
 
 **Scope.** Only `ConcurrencyScheduler` points ([§6.1](#61-load-pattern)) are in scope;
 `MaxThroughput`/`Poisson` and single-pass agentic workloads are handled only by the ad-hoc
-diagnostic tool. The minimum run duration ([§6.2](#62-minimum-run-duration)) is measured over the
-steady window's **issue-time span**, not wall-clock; a window shorter than the §6.2 minimum for its
-concurrency region is `insufficient_duration` and falls back to `total`.
+diagnostic tool. Video benchmarks are out of scope, since the detector reads token streams: a video
+point carries no `steady_state` block and reports the whole run. The minimum run duration
+([§6.2](#62-minimum-run-duration)) is measured over the steady window's **issue-time span**, not
+wall-clock; a window shorter than the §6.2 minimum for its concurrency region is
+`insufficient_duration` and falls back to `total`.
 
 **Pending ratification.** Whether the super-pass floor is raised above 4, and whether a `not found`
 run is declared *invalid* versus *reported-with-flags* (the ⚠️/❌ rows assume the latter).
@@ -1671,7 +1723,8 @@ to the whole system at once.
 
 **Units and rounding.** Component power is declared in **watts**. `provisioned_power_kw` is the
 total system power in kilowatts — total watts ÷ 1000 — rounded to **two decimal places**, and
-`system_tps_per_kw` is reported to **one decimal place**. Rounding is applied once, to the final
+`system_tps_per_kw` (`system_frames_per_kwh` for video) is reported to **one decimal place**.
+Rounding is applied once, to the final
 figures; intermediate sums are not rounded.
 
 > [!NOTE]
@@ -1837,6 +1890,7 @@ paths above and the published result is tagged **"MLC Estimated Power"**.
 | Metric | Symbol | Definition |
 |---|---|---|
 | Total System Throughput per Kilowatt | `system_tps_per_kw` | `system_tps_per_kw = system_tps / point_power_kw`, evaluated **per measurement point**. |
+| Frames per Kilowatt-hour (video benchmarks) | `system_frames_per_kwh` | `system_frames_per_kwh = system_fps × 3600 / point_power_kw`, evaluated **per measurement point**. Video benchmarks report it in place of `system_tps_per_kw`. |
 | Point power | `point_power_kw` | The normalization denominator for a single measurement point: the provisioned power of [§4.5.2](#452-proposed-endpoints-v10-normalization-methodology) scaled to the nodes used at that point, per the rule below. |
 
 **Normalization is per measurement point.** A point that engages only part of a multi-node system is
@@ -1974,7 +2028,7 @@ labelled separately; it does not define a step in the fixed-concurrency step fun
 
 #### Minimum Point Count
 
-Each submission for a non-agentic benchmark must include a minimum of **8 measurement points**,
+Each submission for a non-agentic LLM benchmark must include a minimum of **8 measurement points**,
 structured as **1 + 3 + 3 + 1**. Agentic benchmarks require **7 points** (`1 + 3 + 3`), since the
 Offline point does not apply to them ([§5.7](#57-offline-point)):
 
@@ -1985,6 +2039,11 @@ Offline point does not apply to them ([§5.7](#57-offline-point)):
 | 3 submitter's-choice points | Three additional distinct points, placed as specified [below](#submitters-choice-points). |
 | 1 mandatory **Offline** point | The unconstrained-throughput point defined in [§5.7](#57-offline-point). Required for every non-agentic submission; not applicable to agentic benchmarks. Where the submitter elects the $C_{max}$ point as the Offline result ([§5.7.2](#572-relationship-to-maximum-supported-concurrency)), no separate run is required and the minimum is 7. |
 
+**Video benchmarks** require **5 points**, structured as **4 + 1**: one in each of the four
+concurrency regions (Ultra Low, Low, Medium, High) and the Offline point. Where the $C_{max}$ point
+is elected as the Offline result, the +1 is that same run, so 4 runs. A submitter may add more
+points, placed as in [Submitter's-Choice Points](#submitters-choice-points).
+
 Accuracy validation runs are required at exactly `N` points, and at no others: the four mandatory
 concurrency points — one low-latency point in the Ultra Low Concurrency region and one point in each
 of the Low Concurrency, Medium Concurrency, and High Concurrency regions — plus the Offline point
@@ -1992,6 +2051,9 @@ for non-agentic benchmarks. `N` is therefore **5** for non-agentic benchmarks an
 benchmarks. Submitter's-choice points carry no accuracy validation run. Every agentic performance
 point, including all submitter's-choice points, still requires its own inline accuracy score;
 these scores are excluded from `N` ([§4.3](#43-accuracy-metric)).
+
+Video benchmarks are the exception: every submitted point, including each submitter's-choice point,
+carries an accuracy validation run ([§4.3](#43-accuracy-metric)).
 
 #### No Spacing Requirements
 
@@ -2007,6 +2069,8 @@ regions, including regions that already have a required point. Submissions that 
 `c_min_override` may also place them in the Ultra Low Concurrency region. For example, a submitter
 could place all 3 additional points in the High Concurrency region to demonstrate scaling behavior,
 or distribute them to show overall consistency. All seven concurrency points MUST be distinct.
+Video benchmarks have no fixed number of submitter's-choice points: each added point is placed the
+same way, and all concurrency points MUST be distinct.
 
 ### 5.4 Regions of Interest
 
@@ -2325,7 +2389,8 @@ throughput their system achieves, irrespective of load pattern. Under this elect
   so that a reader can tell the Offline result was elected rather than measured under the Offline
   pattern.
 - The submission then contains one fewer distinct run. The
-  [§5.3](#53-minimum-submission-requirements) minimum is met with **7 runs**, the $C_{max}$ point
+  [§5.3](#53-minimum-submission-requirements) minimum is met with **7 runs** (**4** for video
+  benchmarks), the $C_{max}$ point
   counting once as its region point and once as the Offline result.
 
 *Why this needs no verification:* electing can only understate the system. An unpaced Offline run is
@@ -2382,7 +2447,7 @@ The duration thresholds below and the dataset requirements in §§6.4–6.5 depe
 concurrency, independently of its §5.4 region or `c_min_override`. For example, concurrency 24 uses
 the 1–32 requirements even when `c_min_override=16` places it in the Low Concurrency region.
 
-For Legacy LLM (non-agentic) benchmarks:
+For non-agentic LLM benchmarks:
 
 | Concurrency | Minimum Duration (steady state) | Rationale |
 |---|---|---|
@@ -2395,6 +2460,10 @@ For all Agentic benchmarks:
 |---|---|---|
 | 1–32 (inclusive) | 600 seconds | Reduced duration accounts for slower query completion at low concurrency. |
 | Greater than 32 | 2400 seconds | Standard duration for statistical confidence at scale. |
+
+For video benchmarks, every point sustains at least **600 seconds** at any concurrency, measured as
+the issue-time span of the whole run, unless the [benchmark definition](#31-benchmark-definition)
+sets a longer minimum, and also meets the clip minimum of [§6.4](#64-minimum-completed-queries).
 
 ### 6.3 Warmup Period
 
@@ -2461,27 +2530,35 @@ metrics.
 | 1–32 (inclusive) | One pass over the dataset, or the approved subset under §6.5 | An approved subset reduces run time at low concurrency. |
 | Greater than 32 | One pass over the dataset | Consistent and comparable accuracy across all runs. |
 
+For video benchmarks, a clip takes seconds to minutes to generate, so each performance point
+completes at least **50 clips** in place of the table above, unless the
+[benchmark definition](#31-benchmark-definition) sets a higher floor. The Offline point, which is
+the $C_{max}$ point when elected, completes at least one full pass over the dataset.
+
 > [!NOTE]
 > These minimum query counts require statistical validation against required sample sizes for target
 > confidence intervals. Values are subject to adjustment pending working group ratification.
 
 At each measurement point, the total number of samples issued MUST be a positive integer multiple of
-the dataset size.
+the dataset size, except at a video point other than the Offline point.
 
 ### 6.5 Dataset Considerations
 
 *(Example constraints — subject to ratification.)*
 
 - Performance runs use `WithReplacementSampleOrder` (random sampling with replacement from the
-  performance dataset).
+  performance dataset). A video benchmark's performance run may instead use
+  `WithoutReplacementSampleOrder`, so that no prompt repeats before every prompt has been issued
+  once.
 - Accuracy runs use `WithoutReplacementSampleOrder` (each sample exactly once).
 - For runs at concurrency 1–32 (inclusive), a representative subset of the dataset may be used
   (configured via `n_samples_from_dataset`) to reduce run time, subject to pre-approval by the
   working group. The subset must be documented and identical across all submitters.
 - Fixed-concurrency performance runs must use streaming responses (`model_params.streaming` resolves
   to `on`) so that TTFT and TPOT can be measured. A dedicated Offline run
-  ([§5.7](#57-offline-point)) is exempt, since it reports only `system_tps`. The SUT's streaming
-  behavior, including any multi-token stream interval, is governed by
+  ([§5.7](#57-offline-point)) is exempt, since it reports only `system_tps`. Benchmarks whose
+  responses are not token streams (video) are exempt, and TTFT and TPOT are not reported for them.
+  The SUT's streaming behavior, including any multi-token stream interval, is governed by
   [§2.9.7](#297-post-processing-equivalence).
 - `stream_all_chunks` is a client-side setting; either value is permitted, and the value used is
   recorded in `runtime_settings` ([§8.3](#83-measurement-point-yaml)).
@@ -2730,7 +2807,8 @@ Each measurement point must be accompanied by a YAML configuration file specifyi
 | `dataset_type` | Is the dataset used for "Accuracy", "Performance", or "Accuracy + Performance". |
 | `offline` | Offline-point declaration ([§5.7](#57-offline-point)). One of: `dedicated` — this point is a dedicated Offline run; `elected` — this is the $C_{max}$ point, elected as the Offline result under [§5.7.2](#572-relationship-to-maximum-supported-concurrency); absent or `none` otherwise. Non-agentic benchmarks only. |
 | `dataset_link` | Link to data used for submission e.g., via GitHub. |
-| `steady_state` | The reporting block of [§4.4](#44-reporting-basis-steady-state-window) — `status` (`windowable` / `insufficient_duration` / `insufficient_passes` / `partial_dataset`), `window` (super-pass range, sample count, the effective super-pass size used, and `duration_s` — the window's issue-time span, checked against the [§6.2](#62-minimum-run-duration) minimum), per-metric `state` (`Plateau` / `Drifting Up` / `Drifting Down`), and `anomaly` (present only on a level shift); `total` metrics reported alongside as supplementary. |
+| `fixed_latent_sha256` | Benchmarks with a fixed initial latent only ([§3.2](#32-supported-models)): the sha256 of the latent the server loaded, as hex. |
+| `steady_state` | The reporting block of [§4.4](#44-reporting-basis-steady-state-window) — `status` (`windowable` / `insufficient_duration` / `insufficient_passes` / `partial_dataset`), `window` (super-pass range, sample count, the effective super-pass size used, and `duration_s` — the window's issue-time span, checked against the [§6.2](#62-minimum-run-duration) minimum), per-metric `state` (`Plateau` / `Drifting Up` / `Drifting Down`), and `anomaly` (present only on a level shift); `total` metrics reported alongside as supplementary. Not present for video benchmarks. |
 | `speculative_decoding` | If used for this point: drafter model ID/checksum, precision, public release date, a link to the drafter's model card or technical report, and tokenizer-compatibility notes for the drafter/target pair. (Algorithm and per-point configuration are already covered by [§2.9.4](#294-speculative-decoding)'s disclosure requirements.) |
 | `nodes_used` | **Optional.** The nodes engaged at this point, for per-point power normalization ([§4.5.3](#453-normalized-metric)). A list of `{ system_node_ensemble_id, nodes }` entries — one entry for a homogeneous system, one per node type for a heterogeneous one. `nodes` is a whole number of nodes, rounded up from the accelerators engaged ([§4.5.3](#453-normalized-metric)), and MUST NOT exceed the `N` provisioned for that node set in `system_power.json`. **Omitting this field normalizes the point by the full provisioned power of the system.** Single-node submissions need not declare it: the result is identical either way. |
 | `dp_shortfall` | Present only where `DP` is lower than `floor(A_provisioned / A_replica)` ([§4.5.3](#453-normalized-metric)). Declares the `DP` actually run, the `DP` the formula gives, and the reason the further replica could not be formed. Subject to Methodology objection during peer review. |
@@ -2814,11 +2892,11 @@ performs the following checks:
 | **Organization directory** | The directory above `[submission_id]/` is `submitter_org_names` from `system_desc.json`, in the directory form defined in [§8.1](#81-directory-structure). | Reject submission. |
 | **Power descriptor** | A `system_power.json` conforming to the [Appendix E](#appendix-e-system_powerjson-field-reference) schema is present for each system, and passes the validation rules of [E.7](#e7-validation). Required for all Standardized submissions, CoP and CoN. | Reject submission. |
 | **Per-point node declaration** | Where a point declares `nodes_used` ([§8.3](#83-measurement-point-yaml)): every `system_node_ensemble_id` resolves to a node set in `system_power.json`; each `nodes` value is a positive integer not exceeding that set's provisioned `N_s`; and the implied accelerator count is consistent with the parallelism configuration in `system_desc.json` ([§4.5.3](#453-normalized-metric)). | Reject submission. |
-| **Per-point denominator** | `system_tps_per_kw` at each point equals `system_tps / point_power_kw` recomputed by the checker, with `Y_s = N_s` for any point not declaring `nodes_used`. | Reject submission. |
+| **Per-point denominator** | `system_tps_per_kw` at each point equals `system_tps / point_power_kw` recomputed by the checker, with `Y_s = N_s` for any point not declaring `nodes_used`; for video benchmarks, `system_frames_per_kwh` equals `system_fps × 3600 / point_power_kw`. | Reject submission. |
 | **Maximal engagement** | Accelerators engaged at each point equal `DP × A_replica` with `DP = floor(A_provisioned / A_replica)`, derived from the point's parallelism configuration ([§4.5.3](#453-normalized-metric)). A point falling short without a `dp_shortfall` declaration is non-conforming. | Reject submission. |
-| **Point count** | ≥ 8 total measurement points including a dedicated Offline run (non-agentic); ≥ 7 where the $C_{max}$ point is elected as the Offline result, or for agentic benchmarks. Choice-point placement follows §5.3. | Reject submission. |
+| **Point count** | ≥ 8 total measurement points including a dedicated Offline run (non-agentic LLM); ≥ 7 where the $C_{max}$ point is elected as the Offline result, or for agentic benchmarks; ≥ 4 + 1 for video benchmarks (4 runs where the $C_{max}$ point is elected as the Offline result). Choice-point placement follows §5.3. | Reject submission. |
 | **Offline point present** | Exactly one point carries an `offline` declaration of `dedicated` or `elected` for non-agentic benchmarks; none is present for agentic benchmarks ([§5.7](#57-offline-point)). An `elected` declaration appears on the $C_{max}$ point. | Reject submission. |
-| **Accuracy run count** | Exactly `N` accuracy validation results are present — 5 for non-agentic, 4 for agentic ([§4.3](#43-accuracy-metric)) — one per mandatory point, and none at a submitter's-choice point. Inline accuracy scores neither count toward `N` nor count as extra validation runs. More or fewer than `N` validation results is non-conforming. | Reject submission. |
+| **Accuracy run count** | For a video benchmark, exactly one accuracy validation result per submitted point (an elected Offline shares the $C_{max}$ run): 4 + 1, or 4 runs with an elected Offline, plus one per added point. Otherwise exactly `N` accuracy validation results are present — 5 for non-agentic, 4 for agentic ([§4.3](#43-accuracy-metric)) — one per mandatory point, and none at a submitter's-choice point. Inline accuracy scores neither count toward `N` nor count as extra validation runs. More or fewer than `N` validation results is non-conforming. | Reject submission. |
 | **C_min override** | Declaration type, range, matching submitted point, and consistency satisfy §5.4. | Reject submission. |
 | **Ultra Low Concurrency coverage** | ≥ 1 point in the Ultra Low Concurrency region defined by §5.4. | Reject submission. |
 | **Low Concurrency coverage** | ≥ 1 point in the Low Concurrency region. | Reject submission. |
@@ -2829,12 +2907,16 @@ performs the following checks:
 | **Concurrency in range** | Each point's concurrency falls within a valid region (including the 10% High Concurrency margin), computed using the reference algorithm in [§5.5](#55-region-boundary-reference-algorithm). | Flag out-of-range points. |
 | **Offline ordering** | For a `dedicated` Offline run: `system_tps(Offline)` ≥ 0.98 × `system_tps` at the $C_{max}$ point, and `concurrency(Offline)` ≥ $C_{max}$ ([§5.7.2](#572-relationship-to-maximum-supported-concurrency)). Not applicable to an `elected` point. | Flag non-compliant submission. |
 | **Load pattern** | All points except the Offline point used the benchmark-defined fixed-concurrency load pattern; the Offline point used the Offline pattern. | Reject non-conforming points. |
-| **Run duration** | Each point meets the minimum steady-state duration for its region (see [§6.2](#62-minimum-run-duration)). | Flag non-compliant points. |
-| **Minimum query count** | Each point meets the minimum completed queries for its region (see [§6.4](#64-minimum-completed-queries)). | Flag non-compliant points. |
-| **Streaming config** | Streaming enabled (`model_params.streaming` resolves to `on`) for all fixed-concurrency performance runs; a dedicated Offline run is exempt. | Flag non-compliant points. |
+| **Run duration** | Each point meets the minimum steady-state duration for its region, or the video minimum (see [§6.2](#62-minimum-run-duration)). | Flag non-compliant points. |
+| **Minimum query count** | Each point meets the minimum completed queries for its region, or the video minimum (see [§6.4](#64-minimum-completed-queries)). | Flag non-compliant points. |
+| **Streaming config** | Streaming enabled (`model_params.streaming` resolves to `on`) for all fixed-concurrency performance runs; a dedicated Offline run is exempt, and so are benchmarks whose responses are not token streams (video, [§6.5](#65-dataset-considerations)). | Flag non-compliant points. |
 | **Warmup metadata** | Each point's YAML declares the warmup fields required by [§6.3.3](#633-documentation-requirements) (`duration_s`, `requests_issued`, `requests_completed`, `data_source`, `concurrency`, `initialization_steps`). | Flag non-compliant points. |
 | **Warmup logs retained** | Warmup request logs are retained and available for reviewer inspection (see [§6.3.2](#632-discard-policy)). | Flag non-compliant points. |
-| **Metric consistency** | The valid per-response TPOT distribution must be non-empty with a finite, strictly positive P90; the normalized P90 value in milliseconds is `tpot_p90_ms` and `tps_per_user = 1000 / tpot_p90_ms`. The authoritative result schema defines TPOT serialization and units. | Flag inconsistent points. |
+| **Video failed queries** | For a video benchmark, no point has a failed query ([§4.1](#41-primary-metrics)). | Reject non-conforming points. |
+| **Output-caching audit** | For a video benchmark, each curve carries a passing output-caching audit (MLPerf TEST04), run after the $C_{max}$ point with the sample counts and threshold set by the reference ([§2.2.1](#221-general-rules)). | Reject submission. |
+| **Video metric consistency** | For a video benchmark: `latency_p90_ms` is finite and strictly positive at every fixed-concurrency point; `fps_per_request = frames_per_sample / (latency_p90_ms / 1000)` and `system_fps` are recomputed by the checker from the run's sample counts and `frames_per_sample`. | Flag inconsistent points. |
+| **Fixed latent** | For a benchmark with a fixed initial latent, the point declares `fixed_latent_sha256` and it matches the reference's ([§3.2](#32-supported-models)). | Reject non-conforming points. |
+| **Metric consistency** | For a non-video benchmark, the valid per-response TPOT distribution must be non-empty with a finite, strictly positive P90; the normalized P90 value in milliseconds is `tpot_p90_ms` and `tps_per_user = 1000 / tpot_p90_ms`. The authoritative result schema defines TPOT serialization and units. | Flag inconsistent points. |
 | **Agentic metric consistency** | Reported agentic metrics are derivable from their §4 definitions. | Flag inconsistent points. |
 | **Accuracy** | Required results satisfy §4.3's band assignment and single-turn or multi-turn gate. | Reject submission. |
 | **Accuracy validation** | Validation results are present for all points required by §5.3 and satisfy the applicable single-turn or multi-turn gate in §4.3. For agentic benchmarks, the mean is over the four SWE-bench results only. | Reject submission. |
@@ -3646,7 +3728,7 @@ wall power and is added outside the overhead base
 | `total_system_power_w` | `major_components_w + other_components_w + published_node_power_w + scale_out_switch_power_w`. |
 
 Rounding is applied once, to `provisioned_power_kw` (two decimal places) and to `system_tps_per_kw`
-(one decimal place). Intermediate sums are not rounded
+or `system_frames_per_kwh` (one decimal place). Intermediate sums are not rounded
 ([§4.5.2](#452-proposed-endpoints-v10-normalization-methodology)).
 
 ### E.6 Worked descriptors
