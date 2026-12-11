@@ -192,6 +192,12 @@ jobs:
           echo "published=$([ "$RC" = 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           exit 0
 
+      - name: Check the rotated registry
+        # The PR checklist says every copy of the new set is identical; this makes
+        # that true of the file the PR carries.
+        if: steps.rotate.outputs.published == 'true'
+        run: python tools/rotate_seed_sets.py --path seedset.yaml --check
+
       - name: Open a draft PR
         if: steps.rotate.outputs.published == 'true' && inputs.dry_run != true
         env:
@@ -227,10 +233,13 @@ jobs:
 
           - The new set's seeds are fresh and in the uint64 range (the job's \`--check\`
             step asserts this, but the values are worth a human glance).
-          - The sets now adoptable in \`${COHORT}\` are the two §4.6 expects.
-          - No previously published set was removed — submissions stay bound to their
-            set for the full Pareto-update window, and the checker rejects a submission
-            whose set is missing from this file.
+          - The \`${COHORT}:\` block lists the sets adoptable in that cohort, normally
+            two (§4.6).
+          - Every copy of the new set is identical across its four cohorts (\`--check\`
+            asserts this).
+          - No cohort lost a set, and no existing set's seeds changed — submissions stay
+            bound to their set for the full Pareto-update window, and the checker rejects
+            a submission whose set is missing from this file.
 
           ---
 
