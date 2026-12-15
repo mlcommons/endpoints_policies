@@ -485,9 +485,10 @@ what lets a rolling submission keep growing without seed rotation ever cutting i
 
 ### 4.7 Scheduled Pauses
 
-MLCommons may announce a **scheduled pause**: a span of Pacific calendar dates, both ends inclusive,
-during which the Endpoints programme stops. A pause begins at 12:00 AM PT on its first day, that is,
-at the end of the day before. During a scheduled pause:
+MLCommons may announce a **scheduled pause**: a span of calendar dates, both ends inclusive, during
+which the Endpoints programme stops. **Pause dates are in Pacific Time (PT)**, like every other
+deadline in these rules: a pause begins at 12:00 AM PT on its first day (the end of the day before)
+and ends at 11:59 PM PT on its last day. During a scheduled pause:
 
 - **No new submissions are accepted.** `endpoints-submission-cli submissions create` refuses to
   submit, and the submission API refuses a new submission from any client. Dry runs, updates to
@@ -496,15 +497,22 @@ at the end of the day before. During a scheduled pause:
   first day unless the announcement sets a later one, so that a cohort early in the pause can
   still publish. A cohort date from the publication stop date to the end of the pause is skipped,
   not moved. Submissions that would have published on it publish on the first cohort date after
-  the pause.
+  the pause. An embargo (§4.2) that ends during the pause holds the result until the pause is over.
+  A result under confidential review with embargoed publication (§6.2.2) publishes on the first
+  cohort date after the pause. A provisional result (§6.2.3) first becomes publicly visible, and
+  enters peer review, on the first day after the pause.
 - **No submission enters peer review.** A submission still in automated compliance (§6.1) when the
   pause starts enters peer review after the pause ends.
+- **Objections may still be filed**, and submitters and objectors may still respond, but no
+  response is due during the pause. The response windows and non-response penalty thresholds
+  (§6.3, §6.4) count only days outside it.
 - **Every review clock stops.** Days in the pause do not count toward any window or deadline in
   these rules. This includes the peer review (Week 3) and objection resolution (Week 6) windows,
   the submitter and objector response windows, the non-response penalty thresholds and meeting
   escalation (§6.3, §6.4), and the Preview clock (§7.3.1). A window that spans the pause closes
   later by the pause's length. A clock that would start during the pause starts on the first day
-  after it.
+  after it. A cohort date skipped by a pause does not count toward a non-response penalty's cohort
+  delay (§6.3): the delay counts only cohort dates on which results are published.
 
 Scheduled pauses:
 
