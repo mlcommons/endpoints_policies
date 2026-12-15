@@ -518,7 +518,7 @@ Scheduled pauses:
 
 | Pause | First day | Last day | Publication stops | Clocks restart | Next cohort |
 |---|---|---|---|---|---|
-| End-of-year 2026 | 2026-12-16 | 2027-01-02 | 2026-12-17 | 2027-01-03 | 2027-01-C0 (Jan 6) |
+| End-of-year 2026 | 2026-12-16 | 2027-01-03 | 2026-12-17 | 2027-01-04 | 2027-01-C0 (Jan 6) |
 
 The end-of-year 2026 pause begins at the end of December 15, 2026 (11:59 PM PT): submissions are
 accepted until then. It skips no cohort: the 2026-12-C1 cohort publishes on December 16 as
@@ -526,7 +526,7 @@ scheduled.
 
 *Example:* Peer review started on December 1, 2026. Without the pause, the Week 3 window would
 close on December 22 and the Week 6 window on January 12. With the end-of-year 2026 pause, they
-close on January 9 and January 30, 2027.
+close on January 10 and January 31, 2027.
 
 ## 5. Submission
 
