@@ -486,10 +486,12 @@ what lets a rolling submission keep growing without seed rotation ever cutting i
 ### 4.7 Scheduled Pauses
 
 MLCommons may announce a **scheduled pause**: a span of Pacific calendar dates, both ends inclusive,
-during which the Endpoints programme stops. During a scheduled pause:
+during which the Endpoints programme stops. A pause begins at 12:00 AM PT on its first day, that is,
+at the end of the day before. During a scheduled pause:
 
 - **No new submissions are accepted.** `endpoints-submission-cli submissions create` refuses to
-  submit. Dry runs, updates to existing submissions and withdrawals are still allowed.
+  submit, and the submission API refuses a new submission from any client. Dry runs, updates to
+  existing submissions and withdrawals are still allowed.
 - **Nothing is published from the pause's publication stop date.** That date is the pause's
   first day unless the announcement sets a later one, so that a cohort early in the pause can
   still publish. A cohort date from the publication stop date to the end of the pause is skipped,
@@ -508,14 +510,15 @@ Scheduled pauses:
 
 | Pause | First day | Last day | Publication stops | Clocks restart | Next cohort |
 |---|---|---|---|---|---|
-| End-of-year 2026 | 2026-12-15 | 2027-01-02 | 2026-12-17 | 2027-01-03 | 2027-01-C0 (Jan 6) |
+| End-of-year 2026 | 2026-12-16 | 2027-01-02 | 2026-12-17 | 2027-01-03 | 2027-01-C0 (Jan 6) |
 
-The end-of-year 2026 pause skips no cohort: the 2026-12-C1 cohort publishes on December 16 as
+The end-of-year 2026 pause begins at the end of December 15, 2026 (11:59 PM PT): submissions are
+accepted until then. It skips no cohort: the 2026-12-C1 cohort publishes on December 16 as
 scheduled.
 
 *Example:* Peer review started on December 1, 2026. Without the pause, the Week 3 window would
 close on December 22 and the Week 6 window on January 12. With the end-of-year 2026 pause, they
-close on January 10 and January 31, 2027.
+close on January 9 and January 30, 2027.
 
 ## 5. Submission
 
