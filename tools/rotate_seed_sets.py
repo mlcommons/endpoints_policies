@@ -20,11 +20,13 @@ three straight:
     id is absent from this registry, so **a retired set is never deleted** — it is
     only frozen out of the adoption windows. The file grows; that is correct.
 
-The freezing is why every set gets an explicit ``cohorts:`` list. The registry
-carries one file-level ``cohort-id`` that the checker otherwise applies to *every*
-set in the file, so appending a newer set under a bumped ``cohort-id`` would
-silently re-key the older sets and keep retired ones adoptable. Writing the window
-per set pins each one to the cohort it was actually published for.
+The registry is keyed by cohort. Each cohort ID lists, in full, every seed set a new
+submission may adopt in it, so a reader answers "what is adoptable in cohort X?" by
+looking at one key. A set's seeds are repeated under each of its four cohorts, and
+every copy must be identical; ``--check`` enforces that, and also that each set's
+cohorts form one unbroken four-cohort window. Cohorts after the newest publication
+fill in as later sets are published, so the file is complete only up to the cohort
+the newest set opens in.
 
 One caveat for the working group, since this script has to pick a reading. §4.6 on
 ``main`` keys a set "by the cohort ID in which it is **published**", while the
@@ -32,7 +34,8 @@ One caveat for the working group, since this script has to pick a reading. §4.6
 **adopt** it". Publishing ahead of time is only coherent under the second reading —
 under the first, a set published a week early would claim a cohort that has not
 started. This script follows the second, which is also what the checker already
-implements: ``submission_checker/seed_sets.py`` derives the window as that cohort
+implements: ``submission_checker/seed_sets.py`` reads each set's cohorts from the
+cohorts that list it, and this script writes that window as the set's first cohort
 plus the next three. Only ``main``'s prose lags; no behaviour here depends on the
 wording being fixed.
 """
@@ -44,6 +47,7 @@ import re
 import secrets
 import sys
 import traceback
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -76,6 +80,31 @@ SEED_MIN = 1
 SEED_MAX = 2**64 - 1
 
 COHORT_RE = re.compile(r"(?P<year>\d{4})-(?P<month>\d{2})-C(?P<index>[01])")
+
+#: The registry layout this script reads and writes.
+REGISTRY_VERSION = 2.0
+#: Column at which each cohort key line's `# opens` comment starts.
+OPENS_COLUMN = 30
+
+#: Cohort ID -> that cohort's value as loaded. Normally a list of seed-set dicts, but
+#: left unvalidated so that `audit` can report what is wrong with it.
+Registry = dict[str, Any]
+
+HEADER = """\
+# MLPerf Endpoints published seed sets (Submission Rules §4.6 Seed Rotation).
+#
+# Maintained by .github/workflows/rotate-seed-sets.yml. A set is published every
+# 2 cohorts and is adoptable for 4 (its own cohort and the three after).
+#
+# Keyed by cohort: each cohort lists, in full, every seed set a new submission may
+# adopt in it. A set's seeds are repeated under each of its four cohorts and every
+# copy must be identical (tools/rotate_seed_sets.py --check enforces this). Cohorts
+# after the newest publication fill in as later sets are published.
+#
+# Sets are never removed: §4.6 keeps a submission bound to its set for the full
+# Pareto-update window, and the checker's seed-set-membership row fails any
+# submission whose set is absent here.
+"""
 
 
 class RotationError(RuntimeError):
@@ -167,7 +196,7 @@ def new_seeds() -> dict[str, int]:
     return seeds
 
 
-def load(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]], Cohort]:
+def load_v1(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]], Cohort]:
     """Return ``(document, seed-set entries, file-level publication cohort)``."""
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -186,7 +215,30 @@ def load(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]], Cohort]:
     return raw, entries, Cohort.parse(str(cohort["cohort-id"]))
 
 
-def audit(entries: list[dict[str, Any]], file_cohort: Cohort) -> list[str]:
+def _entry_problems(where: str, entry: object) -> list[str]:
+    """Problems with one seed-set entry's shape and seeds, labelled with *where*."""
+    if not isinstance(entry, dict):
+        return [f"{where}: is not a mapping"]
+    set_id = entry.get("id")
+    if not isinstance(set_id, str) or not set_id:
+        return [f"{where}: missing a string 'id'"]
+    problems: list[str] = []
+    for name in SEED_FIELDS:
+        if name not in entry:
+            problems.append(f"{where}: missing {name}")
+            continue
+        value = entry[name]
+        if not isinstance(value, int) or isinstance(value, bool):
+            problems.append(f"{where}: {name} is {value!r}, not an integer")
+        elif not SEED_MIN <= value <= SEED_MAX:
+            problems.append(
+                f"{where}: {name} = {value} is outside the uint64 range "
+                f"[{SEED_MIN}, {SEED_MAX}]"
+            )
+    return problems
+
+
+def audit_v1(entries: list[dict[str, Any]], file_cohort: Cohort) -> list[str]:
     """Problems with the registry as it stands, as human-readable lines.
 
     Returned rather than raised: the caller reports them all at once, and a
@@ -196,26 +248,15 @@ def audit(entries: list[dict[str, Any]], file_cohort: Cohort) -> list[str]:
     seen: set[str] = set()
     for index, entry in enumerate(entries):
         where = f"seed_sets[{index}]"
-        set_id = entry.get("id")
+        set_id = entry.get("id") if isinstance(entry, dict) else None
         if not isinstance(set_id, str) or not set_id:
-            problems.append(f"{where}: missing a string 'id'")
+            problems.extend(_entry_problems(where, entry))
             continue
         where = f"seed set {set_id}"
         if set_id in seen:
             problems.append(f"{where}: duplicate id")
         seen.add(set_id)
-        for name in SEED_FIELDS:
-            if name not in entry:
-                problems.append(f"{where}: missing {name}")
-                continue
-            value = entry[name]
-            if not isinstance(value, int) or isinstance(value, bool):
-                problems.append(f"{where}: {name} is {value!r}, not an integer")
-            elif not SEED_MIN <= value <= SEED_MAX:
-                problems.append(
-                    f"{where}: {name} = {value} is outside the uint64 range "
-                    f"[{SEED_MIN}, {SEED_MAX}]"
-                )
+        problems.extend(_entry_problems(where, entry))
         window = entry.get("cohorts")
         if window is None:
             problems.append(
@@ -255,39 +296,233 @@ def audit(entries: list[dict[str, Any]], file_cohort: Cohort) -> list[str]:
     return problems
 
 
-def render(file_cohort: Cohort, entries: list[dict[str, Any]]) -> str:
+def load(path: Path) -> Registry:
+    """Read the cohort-keyed registry and return its ``cohorts`` mapping."""
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise RotationError(f"cannot read {path}: {exc}") from exc
+    except yaml.YAMLError as exc:
+        raise RotationError(f"invalid YAML in {path}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise RotationError(f"{path}: expected a top-level mapping")
+    if "cohorts" not in raw and "cohort" in raw:
+        raise RotationError(
+            f"{path} is a version 1 (set-first) registry; run with --migrate to convert it"
+        )
+    cohorts = raw.get("cohorts")
+    if not isinstance(cohorts, dict) or not cohorts:
+        raise RotationError(f"{path}: expected a non-empty top-level 'cohorts:' mapping")
+    version = raw.get("version")
+    if isinstance(version, bool) or version != REGISTRY_VERSION:
+        raise RotationError(f"{path}: version is {version!r}, expected {REGISTRY_VERSION}")
+    return cohorts
+
+
+def windows(cohorts: Registry) -> dict[str, list[str]]:
+    """Set ID -> the cohort keys that list it, in file order (IDs by first appearance)."""
+    out: dict[str, list[str]] = {}
+    for key, entries in cohorts.items():
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            set_id = entry.get("id") if isinstance(entry, dict) else None
+            if isinstance(set_id, str) and set_id:
+                keys = out.setdefault(set_id, [])
+                if not keys or keys[-1] != key:  # a repeat within one cohort is audited
+                    keys.append(key)
+    return out
+
+
+def newest_set(cohorts: Registry) -> tuple[str, Cohort]:
+    """The set whose first cohort is latest, and that cohort.
+
+    Assumes an audited registry: it raises ``RotationError`` on a malformed cohort key.
+    """
+    best: tuple[str, Cohort] | None = None
+    for set_id, keys in windows(cohorts).items():
+        first = Cohort.parse(keys[0])
+        if best is None or first >= best[1]:
+            best = (set_id, first)
+    if best is None:
+        raise RotationError("the registry lists no seed sets")
+    return best
+
+
+def audit(cohorts: Registry) -> tuple[list[str], list[str]]:
+    """``(blocking, warnings)`` for the registry as it stands.
+
+    Returned rather than raised: the caller reports them all at once. Blocking
+    findings make ``--check`` fail; warnings are for a human to look at.
+    """
+    blocking: list[str] = []
+    warnings: list[str] = []
+    parsed: dict[str, Cohort] = {}
+    seeds: dict[str, tuple[str, tuple[Any, ...]]] = {}
+    previous: Cohort | None = None
+    for key, entries in cohorts.items():
+        try:
+            cohort = Cohort.parse(str(key))
+        except RotationError:
+            blocking.append(f"{key!r} is not a cohort id of the form YYYY-MM-C0/C1")
+        else:
+            parsed[key] = cohort
+            if previous is not None and cohort <= previous:
+                blocking.append(
+                    f"cohort {key} is not in chronological order: it follows {previous}"
+                )
+            previous = cohort
+        if not isinstance(entries, list):
+            blocking.append(f"cohort {key}: expected a list of seed sets, got {entries!r}")
+            continue
+        if len(entries) > 2:
+            warnings.append(
+                f"cohort {key} lists {len(entries)} seed sets; §4.6 expects two"
+            )
+        ids: set[str] = set()
+        for index, entry in enumerate(entries):
+            where = f"cohort {key}: seed_sets[{index}]"
+            problems = _entry_problems(where, entry)
+            blocking.extend(problems)
+            if isinstance(entry, dict):
+                extra = sorted(str(k) for k in entry if k != "id" and k not in SEED_FIELDS)
+                if extra:
+                    blocking.append(
+                        f"{where}: unexpected key(s) {', '.join(extra)}; a set is its id "
+                        f"and {', '.join(SEED_FIELDS)} only"
+                    )
+            if problems or not isinstance(entry, dict):
+                continue
+            set_id = entry["id"]
+            if set_id in ids:
+                blocking.append(f"cohort {key}: seed set {set_id} is listed twice")
+            ids.add(set_id)
+            values = tuple(entry[name] for name in SEED_FIELDS)
+            first_key, first_values = seeds.setdefault(set_id, (key, values))
+            if values != first_values:
+                blocking.append(
+                    f"seed set {set_id}: seeds differ between cohorts {first_key} and {key}"
+                )
+    for set_id, keys in windows(cohorts).items():
+        if not all(k in parsed for k in keys):
+            continue  # the unparseable key is already reported
+        expected = parsed[keys[0]].window()
+        if keys != expected:
+            blocking.append(
+                f"seed set {set_id}: listed in {keys}, which is not {keys[0]} plus the "
+                f"{ADOPTION_WINDOW - 1} cohorts after it ({expected})"
+            )
+    if parsed:
+        last = max(parsed.values())
+        gap = min(parsed.values())
+        while gap <= last:
+            if not cohorts.get(str(gap)):
+                warnings.append(f"cohort {gap} has no seed sets")
+            gap = gap.next()
+    return blocking, warnings
+
+
+def add_set(cohorts: Registry, entry: dict[str, Any], window: list[str]) -> Registry:
+    """A new, chronologically ordered registry with *entry* added under each *window* cohort."""
+    merged: Registry = {key: [dict(e) for e in entries] for key, entries in cohorts.items()}
+    for key in window:
+        merged.setdefault(key, []).append(dict(entry))
+    return {key: merged[key] for key in sorted(merged, key=Cohort.parse)}
+
+
+def render(cohorts: Registry) -> str:
     """Serialise the registry.
 
-    Written out rather than round-tripped so the column alignment and the header
-    survive; the schema is small and fixed, and a generated file that a reviewer
-    cannot diff cleanly defeats the point of sending this through a PR.
+    Written out rather than round-tripped so the column alignment, the ``# opens``
+    comments and the header survive; a generated file that a reviewer cannot diff
+    cleanly defeats the point of sending this through a PR.
     """
     width = max(len(name) for name in SEED_FIELDS) + 1
-    lines = [
-        "# MLPerf Endpoints published seed sets (Submission Rules §4.6 Seed Rotation).",
-        "#",
-        "# Maintained by .github/workflows/rotate-seed-sets.yml. A set is published every",
-        f"# {REFRESH_EVERY} cohorts and is adoptable for {ADOPTION_WINDOW} "
-        "(its own cohort and the three after).",
-        "#",
-        "# Sets are never removed: §4.6 keeps a submission bound to its set for the full",
-        "# Pareto-update window, and the checker's seed-set-membership row fails any",
-        "# submission whose set is absent here. A retired set simply stops appearing in",
-        "# any current adoption window.",
-        "#",
-        "# Each set carries its own `cohorts:` window. Without it the checker applies the",
-        "# file-level `cohort-id` to every set, which would re-date the older ones.",
-        "cohort:",
-        "  version: 1.0",
-        f"  cohort-id: {file_cohort}        # the newest set's first adoptable cohort",
-        "  seed_sets:                              # a submission selects exactly one, by id",
-    ]
-    for entry in entries:
-        lines.append(f"    - id: {entry['id']}")
-        for name in SEED_FIELDS:
-            lines.append(f"      {(name + ':').ljust(width)} {entry[name]}")
-        lines.append("      cohorts: [" + ", ".join(entry["cohorts"]) + "]")
+    keys = [Cohort.parse(key) for key in cohorts]
+    lines = [HEADER.rstrip("\n"), f"version: {REGISTRY_VERSION}", "cohorts:"]
+    cohort = min(keys)
+    while cohort <= max(keys):
+        entries = cohorts.get(str(cohort)) or []
+        opens = nth_wednesday(cohort.year, cohort.month, 1 if cohort.index == 0 else 3)
+        head = f"  {cohort}:" + (" []" if not entries else "")
+        lines.append(head.ljust(OPENS_COLUMN) + f"# opens {opens}")
+        for entry in entries:
+            lines.append(f"    - id: {entry['id']}")
+            for name in SEED_FIELDS:
+                lines.append(f"      {(name + ':').ljust(width)} {entry[name]}")
+        cohort = cohort.next()
     return "\n".join(lines) + "\n"
+
+
+def _report(blocking: list[str], warnings: list[str], notes: Sequence[str] = ()) -> None:
+    """Print findings to stderr in the ``--check`` marker style."""
+    for line in blocking:
+        print(f"  error: {line}", file=sys.stderr)
+    for line in warnings:
+        print(f"  warning: {line}", file=sys.stderr)
+    for line in notes:
+        print(f"  note: {line}", file=sys.stderr)
+
+
+def _parse_rendered(rendered: str) -> Registry:
+    """The ``cohorts`` mapping as a reader of the written file will see it."""
+    return yaml.safe_load(rendered)["cohorts"]
+
+
+def migrate(path: Path, *, write: bool) -> int:
+    """One-off conversion of a set-first (v1) registry to the cohort-keyed layout.
+
+    Proves no published fact changed: each set's (id, seeds, window) must come out of the
+    conversion exactly as it went in.
+    """
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        raw = None  # load_v1 below reports the read or parse failure properly
+    if isinstance(raw, dict) and "cohorts" in raw:
+        raise RotationError(f"{path} is already a cohort-keyed registry; nothing to migrate")
+
+    _, entries, file_cohort = load_v1(path)
+    problems = audit_v1(entries, file_cohort)
+    blocking = [p for p in problems if BACKFILLABLE not in p]
+    _report(blocking, [], [p for p in problems if p not in blocking])
+    if blocking:
+        raise RotationError(f"{path}: {len(blocking)} problem(s) above must be fixed by hand")
+
+    before = set()
+    registry: Registry = {}
+    for entry in entries:
+        window = entry.get("cohorts") or file_cohort.window()
+        seeds = {name: entry[name] for name in SEED_FIELDS}
+        registry = add_set(registry, {"id": entry["id"], **seeds}, window)
+        before.add((entry["id"], tuple(seeds.values()), tuple(window)))
+
+    # Check what will be written, not the in-memory registry: a fault in render()
+    # would otherwise go unnoticed.
+    rendered = render(registry)
+    written = _parse_rendered(rendered)
+    after = set()
+    for set_id, keys in windows(written).items():
+        first = next(e for e in written[keys[0]] if e["id"] == set_id)
+        after.add((set_id, tuple(first[name] for name in SEED_FIELDS), tuple(keys)))
+    if before != after:
+        raise RotationError(
+            f"migration changed published facts: {sorted(before ^ after)}"
+        )
+    blocking, warnings = audit(written)
+    _report(blocking, warnings)
+    if blocking:
+        raise RotationError(f"{path}: the migrated registry has {len(blocking)} problem(s)")
+
+    for key, listed in registry.items():
+        print(f"  {key}  {', '.join(e['id'] for e in listed)}")
+    if write:
+        path.write_text(rendered, encoding="utf-8")
+        print(f"  wrote {path}")
+    else:
+        print("  --dry-run: not writing. Rendered file follows.\n")
+        print(rendered)
+    return 0
 
 
 def rotate(
@@ -299,22 +534,13 @@ def rotate(
     write: bool,
     lead_days: int = LEAD_DAYS,
 ) -> int:
-    doc, entries, file_cohort = load(path)
-
-    problems = audit(entries, file_cohort)
-    # Backfilling a missing window is this script's job, not a reason to refuse:
-    # the first run converts a hand-written registry to the explicit form.
-    blocking = [p for p in problems if BACKFILLABLE not in p]
-    for line in problems:
-        print(f"  audit: {line}", file=sys.stderr)
+    cohorts = load(path)
+    blocking, warnings = audit(cohorts)
+    _report(blocking, warnings)
     if blocking:
         raise RotationError(f"{path}: {len(blocking)} problem(s) above must be fixed by hand")
 
-    for entry in entries:
-        if entry.get("cohorts") is None:
-            entry["cohorts"] = file_cohort.window()
-
-    newest = max(Cohort.parse(e["cohorts"][0]) for e in entries)
+    newest_id, newest = newest_set(cohorts)
     # Look `lead_days` ahead so a run lands on the Wednesday *before* the cohort it
     # publishes for. cohort_for() already answers "which cohort is open on this day",
     # so asking it about next week needs no second calendar.
@@ -332,7 +558,7 @@ def rotate(
     if not cohort_override:
         print(f"  lead time      {lead_days} day(s)")
     print(f"  target cohort  {target}")
-    print(f"  newest set     {entries[-1]['id']} published for {newest}")
+    print(f"  newest set     {newest_id} published for {newest}")
     print(f"  elapsed        {elapsed} cohort(s) since the last publication")
 
     if elapsed < 0:
@@ -345,18 +571,21 @@ def rotate(
     if elapsed < REFRESH_EVERY:
         print(f"  -> forced: publishing early, {elapsed} cohort(s) after the last set.")
 
-    set_id = next_set_id({e["id"] for e in entries})
-    entry = {"id": set_id, **new_seeds(), "cohorts": target.window()}
-    entries.append(entry)
+    entry = {"id": next_set_id(set(windows(cohorts))), **new_seeds()}
+    window = target.window()
+    cohorts = add_set(cohorts, entry, window)
+    # Audit the text that will be written, not the in-memory registry.
+    rendered = render(cohorts)
+    blocking, warnings = audit(_parse_rendered(rendered))
+    _report(blocking, warnings)
+    if blocking:
+        raise RotationError(f"{path}: the rotated registry has {len(blocking)} problem(s)")
 
-    # `cohorts` holds strings, so compare as one: `target in e["cohorts"]` with a
-    # Cohort object silently matches nothing.
-    adoptable = [e["id"] for e in entries if str(target) in e["cohorts"]]
-    print(f"  -> publishing set {set_id} for {target}")
-    print(f"     adoption window {entry['cohorts'][0]} … {entry['cohorts'][-1]}")
+    adoptable = [e["id"] for e in cohorts[str(target)]]
+    print(f"  -> publishing set {entry['id']} for {target}")
+    print(f"     adoption window {window[0]} … {window[-1]}")
     print(f"     adoptable in {target}: {', '.join(adoptable)}")
 
-    rendered = render(target, entries)
     if write:
         path.write_text(rendered, encoding="utf-8")
         print(f"  wrote {path}")
@@ -391,27 +620,35 @@ def main() -> int:
         help="publish even when fewer than two cohorts have passed",
     )
     parser.add_argument("--dry-run", action="store_true", help="render to stdout, write nothing")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--check",
         action="store_true",
         help="audit the registry and exit non-zero on a problem; rotate nothing",
     )
+    mode.add_argument(
+        "--migrate",
+        action="store_true",
+        help="convert a set-first (v1) registry to the cohort-keyed layout, once",
+    )
+    mode.add_argument(
+        "--newest",
+        action="store_true",
+        help="print the first cohort of the newest set and exit",
+    )
     args = parser.parse_args()
 
     try:
+        if args.migrate:
+            return migrate(args.path, write=not args.dry_run)
         if args.check:
-            _, entries, file_cohort = load(args.path)
-            problems = audit(entries, file_cohort)
-            # The missing-window finding is what the next rotation backfills, so it
-            # is reported but not failed: failing it would block the very first run
-            # against a hand-written registry.
-            blocking = [p for p in problems if BACKFILLABLE not in p]
-            for line in problems:
-                marker = "error" if line in blocking else "note "
-                print(f"  {marker}: {line}", file=sys.stderr)
-            print(f"{args.path}: {len(blocking)} blocking, "
-                  f"{len(problems) - len(blocking)} to be backfilled")
+            blocking, warnings = audit(load(args.path))
+            _report(blocking, warnings)
+            print(f"{args.path}: {len(blocking)} blocking, {len(warnings)} warning(s)")
             return 1 if blocking else 0
+        if args.newest:
+            print(newest_set(load(args.path))[1])
+            return 0
         changed = rotate(
             args.path,
             args.today,
