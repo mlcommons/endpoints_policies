@@ -669,6 +669,11 @@ The set of supported benchmark models is defined per submission round and mainta
 > [!NOTE]
 > The model list for each submission round is published in the MLPerf Endpoints reference repository at least 6 weeks before the submission round opens. New models may be proposed to the working group per the benchmark roadmap process defined in the MLPerf General Submission Rules §4.3.
 
+To add a new open-weight checkpoint or a direct successor to an existing workload without changing
+its evaluation method, a Model Sponsor may use [Day One model onboarding](model_onboarding.md).
+The review concerns the model listing only; it does not waive the notice period above or approve
+a performance submission.
+
 **Approved drafter lists.** For benchmarks that support speculative decoding, the approved drafter list is published in the reference repository alongside the model list, versioned per submission round. The approval process, eligibility criteria, and the lead time required before a newly approved drafter may be used are defined in [§2.9.4](#294-speculative-decoding).
 
 ### 3.3 Weight Transformations

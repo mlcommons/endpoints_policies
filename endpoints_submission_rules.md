@@ -251,7 +251,13 @@ All review timelines are anchored to the first date that the submission passes a
 
 ### 4.4 Benchmark Roadmap
 
-*Inherits from [General Submission Rules §4.3](https://github.com/mlcommons/policies/blob/master/submission_rules.adoc#benchmark-roadmap-schedule) without modification.*
+New domains, workloads and changes to benchmark methodology follow
+[General Submission Rules §4.3][general-roadmap]. For a new or updated checkpoint on an existing
+workload with unchanged methodology, the WG may list the model through
+[Day One model onboarding](model_onboarding.md). Its 21-day review applies to the Model Onboarding
+Package, not to a result submission or its publication date.
+
+[general-roadmap]: https://github.com/mlcommons/policies/blob/master/submission_rules.adoc#benchmark-roadmap-schedule
 
 ### 4.5 Review Cycle Example
 
