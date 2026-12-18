@@ -29,6 +29,7 @@
    - [4.4 Benchmark Roadmap](#44-benchmark-roadmap)
    - [4.5 Review Cycle Example](#45-review-cycle-example)
    - [4.6 Seed Rotation](#46-seed-rotation)
+   - [4.7 Scheduled Pauses](#47-scheduled-pauses)
 5. [Submission](#5-submission)
    - [5.1 Registration](#51-registration)
    - [5.2 How to Submit](#52-how-to-submit)
@@ -482,6 +483,51 @@ what lets a rolling submission keep growing without seed rotation ever cutting i
 
 ---
 
+### 4.7 Scheduled Pauses
+
+MLCommons may announce a **scheduled pause**: a span of calendar dates, both ends inclusive, during
+which the Endpoints programme stops. **Pause dates are in Pacific Time (PT)**, like every other
+deadline in these rules: a pause begins at 12:00 AM PT on its first day (the end of the day before)
+and ends at 11:59 PM PT on its last day. During a scheduled pause:
+
+- **No new submissions are accepted.** `endpoints-submission-cli submissions create` refuses to
+  submit, and the submission API refuses a new submission from any client. Dry runs, updates to
+  existing submissions and withdrawals are still allowed.
+- **Nothing is published from the pause's publication stop date.** That date is the pause's
+  first day unless the announcement sets a later one, so that a cohort early in the pause can
+  still publish. A cohort date from the publication stop date to the end of the pause is skipped,
+  not moved. Submissions that would have published on it publish on the first cohort date after
+  the pause. An embargo (§4.2) that ends during the pause holds the result until the pause is over.
+  A result under confidential review with embargoed publication (§6.2.2) publishes on the first
+  cohort date after the pause. A provisional result (§6.2.3) first becomes publicly visible, and
+  enters peer review, on the first day after the pause.
+- **No submission enters peer review.** A submission still in automated compliance (§6.1) when the
+  pause starts enters peer review after the pause ends.
+- **Objections may still be filed**, and submitters and objectors may still respond, but no
+  response is due during the pause. The response windows and non-response penalty thresholds
+  (§6.3, §6.4) count only days outside it.
+- **Every review clock stops.** Days in the pause do not count toward any window or deadline in
+  these rules. This includes the peer review (Week 3) and objection resolution (Week 6) windows,
+  the submitter and objector response windows, the non-response penalty thresholds and meeting
+  escalation (§6.3, §6.4), and the Preview clock (§7.3.1). A window that spans the pause closes
+  later by the pause's length. A clock that would start during the pause starts on the first day
+  after it. A cohort date skipped by a pause does not count toward a non-response penalty's cohort
+  delay (§6.3): the delay counts only cohort dates on which results are published.
+
+Scheduled pauses:
+
+| Pause | First day | Last day | Publication stops | Clocks restart | Next cohort |
+|---|---|---|---|---|---|
+| End-of-year 2026 | 2026-12-16 | 2027-01-03 | 2026-12-17 | 2027-01-04 | 2027-01-C0 (Jan 6) |
+
+The end-of-year 2026 pause begins at the end of December 15, 2026 (11:59 PM PT): submissions are
+accepted until then. It skips no cohort: the 2026-12-C1 cohort publishes on December 16 as
+scheduled.
+
+*Example:* Peer review started on December 1, 2026. Without the pause, the Week 3 window would
+close on December 22 and the Week 6 window on January 12. With the end-of-year 2026 pause, they
+close on January 10 and January 31, 2027.
+
 ## 5. Submission
 
 ### 5.1 Registration
@@ -665,6 +711,9 @@ in:
 - **Peer review begins at provisional publication**, not when automated compliance passes. Reviewers
   and the public see the result at the same time. In this case, the review eligibility date is now
   defined as the date of provisional publication.
+- Each result receives a result ID ending in `.p` when it first becomes publicly visible. The `.p` is
+  dropped when the "peer review pending" tag is removed; the rest of the ID does not change
+  ([MLPerf Endpoints Rules §8.5](endpoints_rules.md#85-result-id)).
 
 
 **Embargo under provisional publication.** A submitter who opts in may additionally declare an
@@ -699,7 +748,8 @@ process (see [§6.6](#66-late-objections-post-week-6)).
 - Once an objection is filed, the **submitter must post an initial response within 3 business days
   (by 11:59PM PT on the 3rd business day)**, counting from the day the objection is filed. Business
   day counting accounts for local public holidays in the submitter's primary operating jurisdiction
-  — days falling on a local holiday do not count against the window. The response must either
+  — days falling on a local holiday do not count against the window. Days in a scheduled pause
+  (§4.7) do not count either. The response must either
   acknowledge the issue and include a reasonable **schedule for resolution** — which may extend into
   the objection resolution window if needed — or contest the objection with a counter-argument and
   supporting evidence.  If the submitter requires more time than initially forecasted in their
@@ -1208,7 +1258,8 @@ achieve Available status within the 180-day window, the result is automatically 
 
 - **Clock start:** The date of the cohort in which the result *first appears in the visualizer* —
   not the raw submission date.
-- **Clock duration:** 180 calendar days from the clock start.
+- **Clock duration:** 180 calendar days from the clock start. Days in a scheduled pause (§4.7) do
+  not count.
 - **Clock anchor:** Anchored to the first publication date. Pareto updates, corrections, or system
   description amendments do not reset the clock.
 
@@ -1364,7 +1415,8 @@ are met:
 
 Each results publication includes:
 
-- Result ID, as defined in [MLPerf Endpoints Rules §8.5](endpoints_rules.md#85-result-id).
+- Result ID, as defined in [MLPerf Endpoints Rules §8.5](endpoints_rules.md#85-result-id). The ID
+  of a result still carrying the "peer review pending" tag ends in `.p`.
 - Submitter organization and system description.
 - Benchmark model.
 - Division (`Standardized` / `Serviced` / `RDI`).
@@ -1434,7 +1486,9 @@ Corrections to published results are **not permitted**. Errors in finalized resu
 - **Before finalization:** A submitter may voluntarily withdraw their submission at any time before
   finalization of results, including while results still carry the "peer review pending" tag. The
   submission is removed entirely from both the active results page and the historical archive. No
-  record of the provisional publication is retained.
+  record of the provisional publication is retained, except that any result ID issued at provisional
+  publication is retired and never issued again
+  ([MLPerf Endpoints Rules §8.5](endpoints_rules.md#85-result-id)).
 
 - **After finalization:** Results may be removed only in accordance with the rules in this
   document, including a removal remedy following a failed audit, a finding of fraud or
