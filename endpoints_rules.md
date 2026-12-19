@@ -1844,22 +1844,31 @@ normalized by the power of the part it engages, not by the whole system.
 
 **Submitters MUST maximize the provisioned hardware engaged at each point.** A point may not be
 served from a narrow slice of a larger provisioned system while the remainder sits idle. Where the
-serving configuration admits replication, the submitter MUST replicate it **data-parallel** until no
-further replica fits:
+serving configuration admits replication, the submitter MUST add workers until no further worker
+fits. Accelerators are counted from the serving roles declared in that point's `system_desc.json`
+([§8.2](#82-system-description-system_descjson)), for each node set `s`:
 
 ```
-A_replica          = accelerators required by one replica   (TP × PP × EP at that point)
-DP                 = floor( A_provisioned / A_replica )
-accelerators_used  = DP × A_replica
+accelerators_used_s  = Σ over roles r on s:  worker_count_r × accelerators_per_worker_r
+A_provisioned_s      = number_of_nodes_s × accelerators_per_node_s
+A_worker_s           = the smallest accelerators_per_worker among the roles on s
+A_provisioned_s − accelerators_used_s  <  A_worker_s
 ```
 
-A point whose configuration requires **24** accelerators per replica, on a system provisioning
-**64**, MUST be run at `DP = floor(64 / 24) = 2`, engaging **48** accelerators. Running that point
-at `DP = 1` on 24 accelerators, and normalizing by 24 accelerators' worth of power, is not a valid
-submission of that point.
+The count comes from the declared worker sizes, never from multiplying parallelism degrees: those
+can overlap, as expert and data parallelism do under DEP, and the product then overstates the
+accelerators a worker occupies.
+
+For an aggregated deployment with a single role, this is `worker_count = floor(A_provisioned /
+accelerators_per_worker)`. A point whose configuration requires **24** accelerators per worker, on
+a system provisioning **64**, MUST be run with **2** workers, engaging **48** accelerators. Running
+that point on a single 24-accelerator worker, and normalizing by 24 accelerators' worth of power, is
+not a valid submission of that point. For a disaggregated deployment, the split between prefill and
+decode workers is the submitter's choice; what remains after it MUST still be too small for another
+worker of any role on that node set.
 
 **The remainder is stranded, not charged.** In that example the leftover 16 accelerators cannot form
-a third replica. They are excluded from the denominator by the node scaling below, and the point
+a third worker. They are excluded from the denominator by the node scaling below, and the point
 divides by the power of the nodes holding the 48. The two rules are complements: maximal engagement
 stops a submitter *choosing* to under-deploy, and per-point normalization stops them being charged
 for capacity that genuinely cannot be used.
@@ -1870,28 +1879,30 @@ slice happens to be most efficient, and publish it as a curve for the full syste
 engagement is what keeps `system_tps` and `point_power_kw` descriptions of the *same* machine at
 every point.
 
-**Where a further replica genuinely does not fit.** `DP` is bounded by the formula above, so a
-remainder smaller than one replica needs no justification. Where a submitter runs **fewer** replicas
-than `floor(A_provisioned / A_replica)`, the shortfall and its reason MUST be declared in the point
-YAML ([§8.3](#83-measurement-point-yaml)) and is subject to Methodology objection during peer
-review. Accepted reasons include remaining accelerators that cannot satisfy the replica's
-interconnect topology — a replica requiring a single NVLink domain cannot be formed from
-accelerators spread across nodes — or a non-accelerator resource such as host memory or NIC count
-binding before accelerator count. That the serving framework does not implement data parallelism is
-not on its own sufficient.
+**Where a further worker genuinely does not fit.** A remainder smaller than `A_worker_s` needs no
+justification. Where a submitter leaves room for another worker unused, the shortfall and its
+reason MUST be declared in the point YAML ([§8.3](#83-measurement-point-yaml)) and is subject to
+Methodology objection during peer review. Accepted reasons include remaining accelerators that
+cannot satisfy the worker's interconnect topology — a worker requiring a single NVLink domain
+cannot be formed from accelerators spread across nodes — or a non-accelerator resource such as host
+memory or NIC count binding before accelerator count. That the serving framework does not implement
+data parallelism is not on its own sufficient.
 
 **Scaling is per node.** The unit of scaling is a whole node, never a fraction of one — the same
 granularity rule as [§4.5.2.1](#4521-rack-level-node-scaling), and for the same reason: a node's
 power does not scale down with the accelerators left idle inside it. For each node set `s`:
 
 ```
-Y_s = ceil( accelerators_used_s / accelerators_per_node_s )
+Y_s ≥ ceil( accelerators_used_s / accelerators_per_node_s )
 ```
 
-`Y_s` is the number of nodes of set `s` engaged at that point, `N_s` the number provisioned. **Any
-fractional node rounds up to a whole node.** A point engaging 42 accelerators on nodes holding 8
-each uses `ceil(42 / 8) = 6` nodes, and is normalized as though all 48 accelerators in those 6 nodes
-were provisioned to it.
+`Y_s` is the number of nodes of set `s` the deployment spans at that point, `N_s` the number
+provisioned. **Any fractional node rounds up to a whole node.** A point engaging 42 accelerators on
+nodes holding 8 each uses at least `ceil(42 / 8) = 6` nodes, and is normalized as though all 48
+accelerators in those 6 nodes were provisioned to it. `Y_s` exceeds that minimum only where the
+workers' placement leaves accelerators idle in more than one node; it never falls below it.
+Workers of different roles may share a node: two single-accelerator prefill workers and thirty-five
+two-accelerator decode workers engage 72 accelerators, and fill 18 four-accelerator nodes exactly.
 
 **The denominator scales by node fraction, uniformly.** Every term of
 [§4.5.2](#452-proposed-endpoints-v10-normalization-methodology)'s power model scales together,
@@ -1925,11 +1936,11 @@ The declaration is **optional**. Where it is absent for a point, that point is n
 scaling it down requires an affirmative, checkable declaration.
 
 **The declaration must match the serving deployment.** The declared node count is the set of nodes
-holding model weights and able to receive requests for that point. It MUST be consistent with the
-parallelism configuration declared in `system_desc.json`
-([§8.2](#82-system-description-system_descjson)) — `tensor_parallel`, `pipeline_parallel`,
-`expert_parallel`, and `data_parallel` — and reproducible on a re-run of that point. Declaring fewer
-nodes than the deployment actually spans is a misrepresentation under
+holding model weights and able to receive requests for that point. For each node type it MUST be at
+least `ceil(accelerators_used_s / accelerators_per_node_s)`, with `accelerators_used_s` counted from
+that node type's `serving_roles` in `system_desc.json`
+([§8.2](#82-system-description-system_descjson)), and it MUST be reproducible on a re-run of that
+point. Declaring fewer nodes than the deployment actually spans is a misrepresentation under
 [Submission Rules §8.4](endpoints_submission_rules.md#84-issues-discovered-after-publication).
 
 > [!IMPORTANT]
@@ -1939,7 +1950,7 @@ nodes than the deployment actually spans is a misrepresentation under
 > credited for uneven load balancing across a deployment that spans every node, and — under the
 > maximal-engagement rule above — may not narrow the deployment to earn a smaller denominator. The
 > only reduction available is the one the hardware forces: a remainder too small to hold another
-> replica.
+> worker.
 
 Provisioned power itself remains a property of the *system*: two otherwise identical systems that
 differ in provisioned power — because of power capping, for example — are **different systems**, and
@@ -2629,12 +2640,15 @@ Endpoints submissions must include the following metadata:
 | `other_software_stack` | Describes any other performance relevant software in the node, freeform field. |
 | `sw_notes` | Submitter software notes to supplement other information, freeform field. |
 | `node_config` | Describes the configuration of nodes or processors in the SUT (as described by system_size) for this run. Should be provided by submitter and contain sufficient detail to enable reproducing the submission (e.g., describing configuration of inference server for all nodes). |
-| `config_summary` | Describes the configuration options for the SUT for this run — a concatenation of `disaggregated`, `tensor_parallel`, `pipeline_parallel`, `expert_parallel`, `data_parallel` (where these fields are > 1) and `config_summary_notes`. Should be provided by submitter and contain sufficient detail to enable reproducing the submission. |
-| `disaggregated` | Indicates whether the system is disaggregated (disaggregated > 1). If disaggregated <!-- TODO: definition is truncated in the source data dictionary, verify full text with the data dictionary owner. --> |
-| `expert_parallel` | Expert parallel partitioning of the model for the run. Only applies to Mixture-of-Expert models. EP=N means that the experts are split into N separate groups that reside on different processors/accelerators, and tokens are routed to the appropriate group. EP=1 means no partitioning. |
-| `tensor_parallel` | Parallel partitioning of the model weight matrices for the run. TP=N means the weight matrices are split N ways and each partition contains 1/N of the weights of each layer and computes 1/N of the layer. Generally the number of attention heads in the model must be divisible by N. TP=1 means no partitioning. |
-| `pipeline_parallel` | Sequential partitioning of the layers of the model into a pipeline for the run. PP=N means the layers of the model are split sequentially into a pipeline with N stages, each stage contains 1/N of the layers of the model. Each processor/accelerator contains one stage and a single inference must pass through all stages of the pipeline. PP=1 means no partitioning. |
-| `data_parallel` | Data parallel replication of the model for the run. DP=N means the model is replicated N times, and requests are distributed across the N replicas. DP=1 means no replication. |
+| `serving_roles` | The model workers this node type hosts for this run, keyed by serving role. A role is `aggregated` for a worker that serves both prefill and decode, or `prefill` or `decode` for a disaggregated deployment. A SUT is either aggregated or disaggregated: its node types declare only `aggregated`, or only `prefill` and `decode`, and a disaggregated SUT declares both of those somewhere among its node types. Prefill and decode workers that share a node type, or a physical node, are declared under that one node type. A node type that hosts no model worker, such as a CPU-only router, declares an empty object. Each role carries the fields below, from `worker_count` to `data_parallel`. |
+| `worker_count` | Per role: the number of workers of this role on this node type. A worker is one instance of the model for its role, with the accelerators it occupies: the role's parallelism partitions its weights across `accelerators_per_worker` accelerators, and it serves requests independently of the role's other workers. Replicating a worker raises `worker_count`, not `data_parallel`. |
+| `accelerators_per_worker` | Per role: the number of accelerators one worker occupies. The accelerators a role engages are `worker_count × accelerators_per_worker`, which is what node accounting uses ([§4.5.3](#453-normalized-metric)). It is declared rather than derived from the parallelism fields, because those can overlap: under DEP, for example, expert and data parallelism span the same accelerators. |
+| `tensor_parallel` | Per role: parallel partitioning of the model weight matrices within one worker. TP=N means the weight matrices are split N ways and each partition contains 1/N of the weights of each layer and computes 1/N of the layer. Generally the number of attention heads in the model must be divisible by N. TP=1 means no partitioning. |
+| `pipeline_parallel` | Per role: sequential partitioning of the layers of the model into a pipeline within one worker. PP=N means the layers of the model are split sequentially into a pipeline with N stages, each stage contains 1/N of the layers of the model. Each processor/accelerator contains one stage and a single inference must pass through all stages of the pipeline. PP=1 means no partitioning. |
+| `expert_parallel` | Per role: expert parallel partitioning of the model within one worker. Only applies to Mixture-of-Expert models. EP=N means that the experts are split into N separate groups that reside on different processors/accelerators, and tokens are routed to the appropriate group. EP=1 means no partitioning. |
+| `context_parallel` | Per role: partitioning of each sequence along its length within one worker. CP=N means a request's tokens are split into N chunks whose attention is computed on different processors/accelerators. CP=1 means no partitioning. |
+| `data_parallel` | Per role: data parallel ranks within one worker, where part of the model is replicated while the rest stays partitioned, as in attention data parallelism alongside expert parallelism (DEP). DP=N means N such ranks. DP=1 means none. Independent replicas of the whole worker are counted by `worker_count`. |
+| `config_summary` | Describes the configuration of this node type for this run — a concatenation of each of its serving roles with that role's `worker_count`, `accelerators_per_worker`, and the parallelism fields that are > 1, and the SUT's `config_summary_notes`. Should be provided by submitter and contain sufficient detail to enable reproducing the submission. |
 | `batch` | Maximum batch size. |
 | `config_summary_notes` | Free form field from the submitter to contain information not captured by other fields that concatenate into config_summary. |
 | `tps_utilization` | reported_system_tps / (max of all reported_system_tps for all runs) |
@@ -2692,21 +2706,57 @@ The template omits the optional `c_min_override`; its declaration rules are in �
       "filesystem": "",
       "container_link": "",
       "other_software_stack": "",
-      "sw_notes": ""
+      "sw_notes": "",
+      "serving_roles": {
+        "aggregated": {
+          "worker_count": 0,
+          "accelerators_per_worker": 0,
+          "tensor_parallel": 0,
+          "pipeline_parallel": 0,
+          "expert_parallel": 0,
+          "context_parallel": 0,
+          "data_parallel": 0
+        }
+      },
+      "config_summary": ""
     }
   ],
   "node_config": "",
-  "disaggregated": 0,
-  "expert_parallel": 0,
-  "tensor_parallel": 0,
-  "pipeline_parallel": 0,
-  "data_parallel": 0,
   "batch": 0,
-  "config_summary": "",
   "config_summary_notes": "",
   "tps_utilization": 0
 }
 ```
+
+The template shows an aggregated deployment. A disaggregated one declares `prefill` and `decode`
+in place of `aggregated`. On an 18-node rack of 4 accelerators per node, two single-accelerator
+prefill workers and thirty-five two-accelerator decode workers, sharing the rack's nodes, declare:
+
+```json
+"serving_roles": {
+  "prefill": {
+    "worker_count": 2,
+    "accelerators_per_worker": 1,
+    "tensor_parallel": 1,
+    "pipeline_parallel": 1,
+    "expert_parallel": 1,
+    "context_parallel": 1,
+    "data_parallel": 1
+  },
+  "decode": {
+    "worker_count": 35,
+    "accelerators_per_worker": 2,
+    "tensor_parallel": 2,
+    "pipeline_parallel": 1,
+    "expert_parallel": 1,
+    "context_parallel": 1,
+    "data_parallel": 1
+  }
+}
+```
+
+That engages `2 × 1 + 35 × 2 = 72` accelerators, so the point spans at least `ceil(72 / 4) = 18`
+nodes ([§4.5.3](#453-normalized-metric)).
 
 ### 8.3 Measurement Point YAML
 
@@ -2732,8 +2782,8 @@ Each measurement point must be accompanied by a YAML configuration file specifyi
 | `dataset_link` | Link to data used for submission e.g., via GitHub. |
 | `steady_state` | The reporting block of [§4.4](#44-reporting-basis-steady-state-window) — `status` (`windowable` / `insufficient_duration` / `insufficient_passes` / `partial_dataset`), `window` (super-pass range, sample count, the effective super-pass size used, and `duration_s` — the window's issue-time span, checked against the [§6.2](#62-minimum-run-duration) minimum), per-metric `state` (`Plateau` / `Drifting Up` / `Drifting Down`), and `anomaly` (present only on a level shift); `total` metrics reported alongside as supplementary. |
 | `speculative_decoding` | If used for this point: drafter model ID/checksum, precision, public release date, a link to the drafter's model card or technical report, and tokenizer-compatibility notes for the drafter/target pair. (Algorithm and per-point configuration are already covered by [§2.9.4](#294-speculative-decoding)'s disclosure requirements.) |
-| `nodes_used` | **Optional.** The nodes engaged at this point, for per-point power normalization ([§4.5.3](#453-normalized-metric)). A list of `{ system_node_ensemble_id, nodes }` entries — one entry for a homogeneous system, one per node type for a heterogeneous one. `nodes` is a whole number of nodes, rounded up from the accelerators engaged ([§4.5.3](#453-normalized-metric)), and MUST NOT exceed the `N` provisioned for that node set in `system_power.json`. **Omitting this field normalizes the point by the full provisioned power of the system.** Single-node submissions need not declare it: the result is identical either way. |
-| `dp_shortfall` | Present only where `DP` is lower than `floor(A_provisioned / A_replica)` ([§4.5.3](#453-normalized-metric)). Declares the `DP` actually run, the `DP` the formula gives, and the reason the further replica could not be formed. Subject to Methodology objection during peer review. |
+| `nodes_used` | **Optional.** The nodes engaged at this point, for per-point power normalization ([§4.5.3](#453-normalized-metric)). A list of `{ system_node_ensemble_id, nodes }` entries — one entry for a homogeneous system, one per node type for a heterogeneous one. `nodes` is the whole number of nodes the deployment spans, no fewer than the accelerators its `serving_roles` engage rounded up to whole nodes ([§4.5.3](#453-normalized-metric)), and MUST NOT exceed the `N` provisioned for that node set in `system_power.json`. **Omitting this field normalizes the point by the full provisioned power of the system.** Single-node submissions need not declare it: the result is identical either way. |
+| `dp_shortfall` | Present only where the accelerators left unused on a node set could hold another worker ([§4.5.3](#453-normalized-metric)). Declares, for each such node set, the accelerators engaged, the accelerators provisioned, and the reason no further worker could be formed. Subject to Methodology objection during peer review. |
 
 ### 8.4 Software Disclosure
 
@@ -2813,9 +2863,10 @@ performs the following checks:
 | **Shared path resolution** | Each point's `shared_src` and `shared_docs` resolve to an existing directory under the submission root. | Reject submission. |
 | **Organization directory** | The directory above `[submission_id]/` is `submitter_org_names` from `system_desc.json`, in the directory form defined in [§8.1](#81-directory-structure). | Reject submission. |
 | **Power descriptor** | A `system_power.json` conforming to the [Appendix E](#appendix-e-system_powerjson-field-reference) schema is present for each system, and passes the validation rules of [E.7](#e7-validation). Required for all Standardized submissions, CoP and CoN. | Reject submission. |
-| **Per-point node declaration** | Where a point declares `nodes_used` ([§8.3](#83-measurement-point-yaml)): every `system_node_ensemble_id` resolves to a node set in `system_power.json`; each `nodes` value is a positive integer not exceeding that set's provisioned `N_s`; and the implied accelerator count is consistent with the parallelism configuration in `system_desc.json` ([§4.5.3](#453-normalized-metric)). | Reject submission. |
+| **Per-point node declaration** | Where a point declares `nodes_used` ([§8.3](#83-measurement-point-yaml)): every `system_node_ensemble_id` resolves to a node set in `system_power.json`; each `nodes` value is a positive integer not exceeding that set's provisioned `N_s`; and each `nodes` value is at least `ceil(accelerators_used_s / accelerators_per_node_s)`, counted from that node type's `serving_roles` in `system_desc.json` ([§4.5.3](#453-normalized-metric)). | Reject submission. |
 | **Per-point denominator** | `system_tps_per_kw` at each point equals `system_tps / point_power_kw` recomputed by the checker, with `Y_s = N_s` for any point not declaring `nodes_used`. | Reject submission. |
-| **Maximal engagement** | Accelerators engaged at each point equal `DP × A_replica` with `DP = floor(A_provisioned / A_replica)`, derived from the point's parallelism configuration ([§4.5.3](#453-normalized-metric)). A point falling short without a `dp_shortfall` declaration is non-conforming. | Reject submission. |
+| **Serving roles** | Every node type in each point's `system_desc.json` declares `serving_roles` ([§8.2](#82-system-description-system_descjson)). The SUT's roles are only `aggregated`, or only `prefill` and `decode` with both present. Every role declares a positive integer `worker_count` and `accelerators_per_worker`. A node type's `accelerators_used_s` does not exceed `number_of_nodes × accelerators_per_node`. | Reject submission. |
+| **Maximal engagement** | At each point, on each node set, `A_provisioned_s − accelerators_used_s` is less than the smallest `accelerators_per_worker` among that set's roles, with both counted from `serving_roles` ([§4.5.3](#453-normalized-metric)). A point falling short without a `dp_shortfall` declaration is non-conforming. | Reject submission. |
 | **Point count** | ≥ 8 total measurement points including a dedicated Offline run (non-agentic); ≥ 7 where the $C_{max}$ point is elected as the Offline result, or for agentic benchmarks. Choice-point placement follows §5.3. | Reject submission. |
 | **Offline point present** | Exactly one point carries an `offline` declaration of `dedicated` or `elected` for non-agentic benchmarks; none is present for agentic benchmarks ([§5.7](#57-offline-point)). An `elected` declaration appears on the $C_{max}$ point. | Reject submission. |
 | **Accuracy run count** | Exactly `N` accuracy validation results are present — 5 for non-agentic, 4 for agentic ([§4.3](#43-accuracy-metric)) — one per mandatory point, and none at a submitter's-choice point. Inline accuracy scores neither count toward `N` nor count as extra validation runs. More or fewer than `N` validation results is non-conforming. | Reject submission. |
@@ -3133,24 +3184,24 @@ The normalized curve is the throughput curve scaled by a single constant. A sing
 need not declare `nodes_used` at all.
 
 **Rack-scale — the denominator tracks the nodes engaged.** Take the C.2 rack at 152.10 kW, built from
-`N = 18` nodes of 4 accelerators each (72 accelerators). The submitter uses a wider tensor-parallel
-replica at low concurrency for latency, and a narrower one at high concurrency for throughput. At
-every point `DP` is maximized against the 72 provisioned accelerators
-([§4.5.3](#453-normalized-metric)):
+`N = 18` nodes of 4 accelerators each (72 accelerators). The deployment is aggregated, with a single
+serving role. The submitter uses a wider tensor-parallel worker at low concurrency for latency, and a
+narrower one at high concurrency for throughput. At every point `worker_count` is maximized against
+the 72 provisioned accelerators ([§4.5.3](#453-normalized-metric)):
 
-| Concurrency | `A_replica` | `DP = floor(72 / A_replica)` | Accelerators engaged | `Y = ceil(acc / 4)` | `point_power_kw = 152.10 × Y/18` | `system_tps` | `system_tps_per_kw` |
+| Concurrency | `accelerators_per_worker` | `worker_count = floor(72 / accelerators_per_worker)` | Accelerators engaged | `Y = ceil(acc / 4)` | `point_power_kw = 152.10 × Y/18` | `system_tps` | `system_tps_per_kw` |
 |---|---|---|---|---|---|---|---|
 | 32 | 16 | 4 | **64** | 16 | 135.20 | 6,000 | 44.4 |
 | 512 | 8 | 9 | 72 | 18 | 152.10 | 60,000 | 394.5 |
 | 4,096 | 4 | 18 | 72 | 18 | 152.10 | 91,260 | 600.0 |
 
-Only the first point engages less than the whole rack, and not by choice: a 16-accelerator replica
+Only the first point engages less than the whole rack, and not by choice: a 16-accelerator worker
 divides into 72 four times with **8 accelerators left over** — two nodes that cannot hold a fifth
-replica. Those two nodes are excluded from that point's denominator. The other two points use a
-replica size that divides 72 exactly, so `DP` consumes the rack and `Y = N`.
+worker. Those two nodes are excluded from that point's denominator. The other two points use a
+worker size that divides 72 exactly, so the workers fill the rack and `Y = N`.
 
 **Why maximal engagement is about the curve, not the ratio.** Had the submitter run that first point
-at `DP = 1` on a single 16-accelerator replica, they would have engaged 4 nodes and divided by
+with a single 16-accelerator worker, they would have engaged 4 nodes and divided by
 `152.10 × 4/18 = 33.80 kW`. Throughput would fall roughly in proportion — about 1,500 `system_tps` —
 giving ≈ 44.4 `system_tps_per_kw`, essentially the same ratio. What changes is the **position of the
 point on the pareto curve**: 1,500 TPS instead of 6,000, from a system the submission describes as a
